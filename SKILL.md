@@ -26,6 +26,24 @@ description: Use for generating a professional e-store big-data report (网店�
 - 报告所有章节标题、指标卡标签必须用中文；`core_analysis.sections` 的 `title` 字段必须中文，不可显示英文 key（如 `holders`、`investments`）。
 - 指标值必须可读化：金额格式为"X 亿/万 + 币种"，地址拼接省市区，比率显示百分号。详见 `references/report-output.md` 的「数据格式约束」。
 
+## 分析前需求澄清（表单点选，内置猜想）
+
+当用户的电商/网店调研未明确是否核验独立站、累计销量或跨工商剥离异名经销主体时，**在真实查询前**使用点选表单（`ask_question`）快速确认，AI 自动将最佳猜想置顶为 `(推荐)`：
+
+1. **核心分析意图**（单选）：`全渠道店铺归属剥离 + 独立站与商标底座深度核验（推荐）` / `仅摸底国内外网店概况与在营店铺明细` / `跨境 DTC 独立站与出海渠道专题`
+2. **扩展销量/独立站与跨源穿透开关**（单选）：`全开：累计销量/独立站扩展 + L4 跨工商子公司股权与商标穿透（推荐，默认）` / `保留扩展模块、关闭 L4 跨源穿透（--no-deep-probe）` / `基础极简模式（--basic-only --no-deep-probe，关闭模块彻底隐藏）`
+
+> **跳过规则**：若用户指令已明确分析范围或参数开关，直接执行不重复弹窗。**未选即隐藏铁律**：传入 `--basic-only` 时彻底隐藏“累计销量与独立站”Sheet 与独立站 HTML 卡片；传入 `--no-deep-probe` 时彻底隐藏 L4 跨源核验表，零空壳残留。
+
+- **采样分页预算（单选，按需控制计费与统计置信度）**：`快速 1 页（默认初筛，--max-pages 1）` / `标准 5 页（推荐，兼顾复购/分布规律与成本，--max-pages 5）` / `深度 20 页（全量深挖，--max-pages 20）`。若单页截断样本 `< 30` 条，结论引擎自动将明细级发现标注为「样本观察」并在摘要提示扩页建议。
+
+## MCP 回数第一步：数据质检与清洗加工（强制）
+
+MCP 返回关联网店明细及累计销量/独立站扩展数据后，**第一步必须执行 `scripts/estore_hygiene.py`**（`clean_estore_payload` + `summarize_hygiene`）：
+1. 按“店铺名 + 所属企业 + 平台”精确去重（保留同名跨平台独立店铺）；
+2. 标准化开店日期，检测并标注评分越界、负值销量/粉丝等异常指标；
+3. 将清洗统计写入 `data_source.data_hygiene`，在此之上开展 L3 自营/异名主体剥离与 L4 子公司股权穿透。
+
 ## 付费调用纪律（先规划后查询）
 
 每次真实调用均按接口计费，必须先规划再查询，不得默认全量拉取：
@@ -133,6 +151,17 @@ python scripts/render_report.py --input output/estore.json --output output/estor
 6. **交付前自检**：删除“评分高=复购高”“CR2 偏高”等无数据支撑的营销式结论；正文不出现 `keywordType` 等内部参数。
 
 离线复核已有 JSON（不调用 MCP）：`python scripts/estore_content_review.py --input <report.json> --out-dir <dir>`；纯函数为 `estore_content_review.apply_content_review(report)`。
+
+<!-- DOMAIN_DELIVERABLES_SKILL_DOC -->
+### 领域原生高价值交付物（Deliverables）
+
+当传入 `--output` 或 `--report-output` 时，采集草稿与 `review_report.py` 终稿会在同目录自动生成下列领域原生交付物（写入 `payload["deliverables"]`）：
+
+- `网店渠道矩阵与核验台账_<主体>.xlsx`（``xlsx``）：多 Sheet 网店台账（网店矩阵总览 / 平台分布与评分 / 关联网店明细 / 累计销量与独立站 / 归属剥离与跨源核验；关闭 `--basic-only` 自动隐藏累计销量与独立站 Sheet，关闭 `--no-deep-probe` 自动隐藏 L4 跨源核验表）
+- `网店渠道生态与运营看板_<主体>.html`（``board_html``）：纯离线交互网店渠道生态与运营看板（含清洗状态条、L3 归属剥离/关店率研判、可选独立站与 L4 跨工商/商标穿透 + 静态 `<svg>` 保底），零外部 CDN
+
+- **控制参数**：`--no-deliverables` 跳过扩展交付物；`--basic-only` 关闭累计销量与独立站扩展并隐藏对应板块；`--probe-top N`（默认 10）与 `--no-deep-probe` 控制 L4 跨工商/商标穿透（关闭即隐藏）。
+- **反幻觉边界**：店铺销量与累计销量严格限定于平台已披露店铺/分页样本窗口，禁止加总外推为全公司营收或全网 GMV。
 
 若 API 调用失败，明确报出缺失的配置 / 缺失的工具 / MCP 错误 / 参数校验错误 / 上游网络错误，给出 dry-run 命令或配置步骤，绝不暴露密钥。
 

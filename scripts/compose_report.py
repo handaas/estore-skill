@@ -20,14 +20,23 @@ import argparse
 import datetime as dt
 import json
 import pathlib
+import re
+import re as _re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from common import REPORT_BANNER, REPORT_TYPE, json_dumps, load_json_file, print_json
 import mcp_client
+from estore_conclusions import synthesize_estore_conclusions
 from semantic_review import prepare_draft
 from render_report import render_html, render_markdown, html_to_pdf
 
 from estore_content_review import apply_content_review
+from estore_channel_model import build_estore_channel_model
+from estore_hygiene import clean_estore_payload, summarize_hygiene
+from estore_cross_probe import probe_estore_cross
+from estore_forensics import analyze_estore_forensics
+from deliver_estore_workbook import build_estore_workbook
+from deliver_estore_board import write_estore_board_html
 
 SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "report.example.json"
 
@@ -36,6 +45,44 @@ T_FUZZY = "estore_bigdata_fuzzy_search"
 T_PROFILE = "estore_bigdata_global_online_store_profile"
 T_PRODUCT = "estore_bigdata_ecommerce_product_profile"
 T_STORE = "estore_bigdata_ecommerce_store_info"
+T_CUMULATIVE_SALES = "estore_bigdata_cumulative_sales"
+T_INDEP_SITE = "estore_bigdata_independent_site_detail"
+
+
+def _available_tool_names() -> set[str]:
+    try:
+        if not mcp_client.get_connection_config():
+            return set()
+        return set(mcp_client.tool_names())
+    except Exception:
+        return set()
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = _re.sub(r'[\\/:*?"<>|\s]+', "_", str(name or "").strip()).strip("_")
+    return (cleaned or "目标企业")[:40]
+
+
+def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
+    """Produce 4-Sheet E-Store Matrix Workbook (.xlsx) and Operations Board HTML."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subject = payload.get("subject") or {}
+    core = payload.setdefault("core_analysis", {})
+    if "estore_channel" not in core:
+        core["estore_channel"] = build_estore_channel_model(
+            payload, dry_run=bool((payload.get("data_source") or {}).get("dry_run"))
+        )
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "目标企业"))
+    xlsx_path = out_dir / f"网店渠道矩阵与核验台账_{safe_name}.xlsx"
+    html_path = out_dir / f"网店渠道生态与运营看板_{safe_name}.html"
+    build_estore_workbook(payload, xlsx_path)
+    write_estore_board_html(payload, html_path)
+    deliverables = [
+        {"kind": "xlsx", "title": "网店渠道矩阵与核验台账（4-Sheet Excel）", "path": str(xlsx_path)},
+        {"kind": "board_html", "title": "网店渠道生态与运营看板（HTML）", "path": str(html_path)},
+    ]
+    payload["deliverables"] = deliverables
+    return deliverables
 
 
 # --------------------------------------------------------------------------- #
@@ -645,7 +692,8 @@ def build_abstract(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
 # Dry-run sample
 # --------------------------------------------------------------------------- #
 
-def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
+def build_dry_run_payload(raw: str, keyword_type: str, *, include_extended: bool = True, deep_probe: bool = True) -> Dict[str, Any]:
+    import copy as _copy
     try:
         sample = load_json_file(SAMPLE_PATH)
     except Exception:
@@ -653,9 +701,27 @@ def build_dry_run_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
     sample = sample if isinstance(sample, dict) else {}
     subject = sample.get("subject") or {"enterprise": raw, "matchKeyword": raw, "keywordType": keyword_type, "match_raw": raw}
     subject = {**subject, "match_raw": raw, "keywordType": keyword_type}
-    core = sample.get("core_analysis") or {}
+    core = _copy.deepcopy(sample.get("core_analysis") or {})
+    if not include_extended:
+        core.pop("cumulative_sales_ext", None)
+        core.pop("indep_site_ext", None)
+    _, st_aud = clean_estore_payload(core.get("store_table") or [], dataset="关联网店明细", key_fields=("店铺名称", "所属企业"), date_fields=("开店时间",))
     metrics = sample.get("metrics") or []
-    return _assemble(subject, core, metrics, dry_run=True)
+    report = _assemble(subject, core, metrics, dry_run=True)
+    model = build_estore_channel_model(report, dry_run=True)
+    report["core_analysis"]["estore_channel"] = model
+    report["core_analysis"]["estore_forensics"] = analyze_estore_forensics(
+        model,
+        cross_probe={"probed": True, "affiliate_names": [], "affiliate_count": 0, "tm_count": 0, "tm_valid": 0} if deep_probe else None,
+        deep_probe_enabled=deep_probe,
+        extended_enabled=include_extended,
+    )
+    report.setdefault("data_source", {})["data_hygiene"] = summarize_hygiene([st_aud])
+    report["data_source"]["enabled_modules"] = {
+        "extended_enabled": bool(include_extended),
+        "deep_probe_enabled": bool(deep_probe),
+    }
+    return synthesize_estore_conclusions(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -717,7 +783,14 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
     return apply_content_review(report)
 
 
-def build_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
+def build_payload(
+    raw: str,
+    keyword_type: str,
+    *,
+    include_extended: bool = False,
+    deep_probe: bool = False,
+    probe_top: int = 10,
+) -> Dict[str, Any]:
     resolved = resolve_enterprise_name(raw)
     if not resolved.get("resolved"):
         subject = build_subject(raw, resolved, keyword_type)
@@ -732,13 +805,112 @@ def build_payload(raw: str, keyword_type: str) -> Dict[str, Any]:
     product = _safe_call(T_PRODUCT, mk_args)
     store = _safe_call(T_STORE, mk_args)
 
+    # First step after MCP retrieval: deduplicate & validate dates/ratings/sales
+    store, st_aud = clean_estore_payload(store, dataset="关联网店明细")
+    hygiene_audits = [st_aud]
+
+    cum_raw = None
+    indep_raw = None
+    if include_extended:
+        avail = _available_tool_names()
+        if T_CUMULATIVE_SALES in avail:
+            cum_raw = _safe_call(T_CUMULATIVE_SALES, {"matchKeyword": enterprise, "statsMonth": "12", "keywordType": keyword_type})
+            if isinstance(cum_raw, dict) and not _is_api_error(cum_raw):
+                cum_raw, cm_aud = clean_estore_payload(cum_raw, dataset="累计销量扩展", key_fields=("platform", "statsMonth", "period"))
+                hygiene_audits.append(cm_aud)
+        if T_INDEP_SITE in avail:
+            indep_raw = _safe_call(T_INDEP_SITE, {"matchKeyword": enterprise})
+            if isinstance(indep_raw, dict) and not _is_api_error(indep_raw):
+                indep_raw, in_aud = clean_estore_payload(indep_raw, dataset="独立站明细", key_fields=("siteName", "url", "domain"))
+                hygiene_audits.append(in_aud)
+
     subject = build_subject(raw, resolved, keyword_type)
     core = build_core_analysis(profile, product, store, enterprise)
+    if include_extended and isinstance(cum_raw, dict) and not _is_api_error(cum_raw):
+        core["cumulative_sales_ext"] = cum_raw
+    if include_extended and isinstance(indep_raw, dict) and not _is_api_error(indep_raw):
+        core["indep_site_ext"] = indep_raw
     metrics = build_metrics(profile, product, store)
     _derive_core_metrics(metrics, core if isinstance(core, dict) else {})
     # --- Enterprise profile enrichment (from fuzzy_search) ---
     _enrich_metrics_with_profile(metrics, resolved.get("record") if isinstance(resolved, dict) else None)
-    return _assemble(subject, core, metrics, dry_run=False, tool_errors=_failed_tools({"国内外网店概况": profile, "电商产品画像": product, "电商店铺信息": store}))
+    report = _assemble(subject, core, metrics, dry_run=False, tool_errors=_failed_tools({"国内外网店概况": profile, "电商产品画像": product, "电商店铺信息": store}))
+    if include_extended and isinstance(cum_raw, dict) and not _is_api_error(cum_raw):
+        report.setdefault("data_source", {}).setdefault("products", []).append({"name": "电商累计销售概况", "product_id": "684ad781d4819127431fa016"})
+    if include_extended and isinstance(indep_raw, dict) and not _is_api_error(indep_raw):
+        report.setdefault("data_source", {}).setdefault("products", []).append({"name": "独立站网店详情", "product_id": "670781407427e966078e3b28"})
+    model = build_estore_channel_model(report, dry_run=False)
+    report["core_analysis"]["estore_channel"] = model
+    probe_res = probe_estore_cross(enterprise) if (deep_probe and probe_top > 0) else None
+    # Subsidiary / sibling-brand operating entity e-commerce enrichment when holding company returns sparse direct stores (<=1)
+    if (
+        deep_probe
+        and isinstance(probe_res, dict)
+        and probe_res.get("probed")
+        and len(model.get("stores") or []) <= 1
+    ):
+        affs = [a for a in (probe_res.get("affiliate_names") or []) if a and a != enterprise]
+        tier1_kws = ("电商", "通讯", "终端", "商业", "零售", "之家", "商贸", "贸易", "销售", "网络", "电子")
+        ranked_subs = sorted(
+            affs,
+            key=lambda n: (0 if any(k in n for k in tier1_kws) else 1, len(n)),
+        )[:3]
+        candidates: List[tuple[str, str]] = [(s, "对外投资/关联子公司（独立口径）") for s in ranked_subs]
+
+        def _probe_ec_candidates(cands: List[tuple[str, str]]) -> List[Dict[str, Any]]:
+            found: List[Dict[str, Any]] = []
+            for sname, rel in cands:
+                sp = _safe_call(T_PRODUCT, {"matchKeyword": sname, "keywordType": "name"})
+                if isinstance(sp, dict) and not _is_api_error(sp) and (sp.get("ecShopNumber") or sp.get("ecShopItemCategories") or sp.get("ecShopAvgRates")):
+                    cats = sp.get("ecShopItemCategories") or []
+                    found.append({
+                        "subsidiary": sname,
+                        "relation": rel,
+                        "shop_count": sp.get("ecShopNumber") if sp.get("ecShopNumber") is not None else "-",
+                        "item_count": sp.get("ecShopItemCount") if sp.get("ecShopItemCount") is not None else "-",
+                        "avg_rate": sp.get("ecShopAvgRates") if sp.get("ecShopAvgRates") is not None else "-",
+                        "earliest_open": str(sp.get("ecShopEarliestFoundTime") or "-"),
+                        "categories": "、".join(str(x) for x in cats[:6]) if isinstance(cats, list) else "-",
+                        "category_count": len(cats) if isinstance(cats, list) else 0,
+                    })
+            return found
+
+        sub_profiles = _probe_ec_candidates(candidates)
+        # Fallback for VIE / holding groups whose operating entities are sister brand companies (e.g. 小米通讯技术有限公司)
+        if not sub_profiles:
+            brand_root = re.sub(
+                r"^(?:北京|上海|深圳|广州|杭州|天津|重庆|苏州|成都|武汉|南京|珠海|广东|浙江|江苏|中国)",
+                "",
+                enterprise,
+            )
+            brand_root = re.split(r"(?:科技|技术|集团|控股|电子|通讯|网络|信息|股份|有限|责任|实业|商业|电器|汽车)", brand_root)[0].strip("()（）")
+            if 2 <= len(brand_root) <= 6:
+                fres = _safe_call(T_FUZZY, {"matchKeyword": brand_root, "pageIndex": 1, "pageSize": 10})
+                fnames = [
+                    str(it.get("name") or "").strip()
+                    for it in _first_list(fres)
+                    if isinstance(it, dict) and str(it.get("name") or "").strip() not in ("", enterprise)
+                    and brand_root in str(it.get("name") or "")
+                ]
+                fnames = sorted(
+                    list(dict.fromkeys(fnames)),
+                    key=lambda n: (0 if any(k in n for k in tier1_kws) else 1, len(n)),
+                )[:3]
+                sub_profiles = _probe_ec_candidates([(n, "同品牌候选运营主体（独立口径，需核验VIE/并表关系）") for n in fnames])
+        if sub_profiles:
+            probe_res["subsidiary_ec_profiles"] = sub_profiles
+    report["core_analysis"]["estore_forensics"] = analyze_estore_forensics(
+        model,
+        cross_probe=probe_res,
+        deep_probe_enabled=bool(deep_probe),
+        extended_enabled=bool(include_extended),
+    )
+    report.setdefault("data_source", {})["data_hygiene"] = summarize_hygiene(hygiene_audits)
+    report["data_source"]["enabled_modules"] = {
+        "extended_enabled": bool(include_extended),
+        "deep_probe_enabled": bool(deep_probe),
+    }
+    return synthesize_estore_conclusions(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -753,20 +925,38 @@ def main() -> None:
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
+    parser.add_argument("--basic-only", action="store_true", help="仅调用基础网店工具，不探测累计销量与独立站扩展接口（交付物中直接隐藏扩展板块）")
+    parser.add_argument("--probe-top", type=int, default=10, help="L4跨工商子公司归属与商标品牌穿透上限（默认10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="关闭L4跨工商与商标核验（交付物中直接隐藏L4板块）")
+    parser.add_argument("--no-deliverables", action="store_true", help="跳过生成网店矩阵 Excel 与运营看板 HTML")
     args = parser.parse_args()
 
+    ext_on = not args.basic_only
+    deep_on = not args.no_deep_probe
     if args.dry_run:
-        payload = build_dry_run_payload(args.enterprise, args.keyword_type)
+        payload = build_dry_run_payload(args.enterprise, args.keyword_type, include_extended=ext_on, deep_probe=deep_on)
     else:
-        payload = build_payload(args.enterprise, args.keyword_type)
+        payload = build_payload(
+            args.enterprise, args.keyword_type,
+            include_extended=ext_on, deep_probe=deep_on, probe_top=max(0, args.probe_top),
+        )
 
     payload = prepare_draft(payload)
+
+    if not args.no_deliverables:
+        deliv_dir = None
+        if args.report_output:
+            deliv_dir = pathlib.Path(args.report_output).expanduser().parent
+        elif args.output:
+            deliv_dir = pathlib.Path(args.output).expanduser().parent
+        if deliv_dir is not None:
+            generate_deliverables(payload, deliv_dir)
 
     if args.output:
         out = pathlib.Path(args.output).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json_dumps(payload, pretty=True), encoding="utf-8")
-        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run})
+        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run, "deliverables": payload.get("deliverables", [])})
     else:
         print_json(payload)
 

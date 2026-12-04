@@ -1,4 +1,4 @@
 interface:
-  display_name: "网店大数据报告"
-  short_description: "基于 HandaaS 网店大数据 MCP，生成国内外网店概况 / 电商产品画像 / 电商店铺信息的专业 HTML / Markdown / JSON 报告。"
-  default_prompt: "使用 $estore-report 生成「企业名称」的网店大数据报告：自动补全企业全称，调用网店 MCP 工具，产出 HTML + Markdown + JSON 三件套。"
+  display_name: "网店大数据报告与渠道看板"
+  short_description: "基于 HandaaS 网店大数据 MCP，产出 4-Sheet 网店矩阵与独立站核验 Excel、渠道运营看板 HTML 及标准报告。"
+  default_prompt: "使用 $estore-report 分析「企业名称」关联网店、平台覆盖与独立站线索，产出 4-Sheet Excel、运营核验看板 HTML 与三件套。"
