@@ -145,7 +145,7 @@ python scripts/compose_report.py \
   --pdf-output output/report.pdf
 ```
 
-同时产出四个文件：
+同时产出以下文件：
 
 | 文件 | 说明 |
 | --- | --- |
@@ -153,22 +153,12 @@ python scripts/compose_report.py \
 | `output/report.md` | Markdown 格式，适合放入 Wiki / 文档系统 |
 | `output/report.json` | 结构化原始数据，适合二次处理 |
 | `output/report.pdf` | 打印友好版，需安装 Playwright；含图表的生成另需 Node.js |
+| `output/网店渠道矩阵与核验台账_<主体>.xlsx` | 多工作表网店台账，汇总平台分布、店铺评分、关联网店明细、累计销售概况与独立站信息 |
+| `output/网店渠道生态与运营看板_<主体>.html` | 离线交互网店渠道看板，展示平台结构、评分分布与独立站明细，浏览器直接打开 |
+
+可选参数：附加 `--no-deliverables` 时仅生成基础报告；附加 `--basic-only` 时仅查询基础网店与商品维度。
 
 HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
-
-<!-- DOMAIN_DELIVERABLES_README_DOC -->
-### 领域原生交付物（Multi-Format Deliverables）
-
-除标准 `report.html` / `report.md` / `report.json` 外，默认还在同一输出目录自动生成贴合本领域工作流的高价值交付件：
-
-| 文件 | 说明 |
-| --- | --- |
-| `网店渠道矩阵与核验台账_<主体>.xlsx` | 4-Sheet 网店台账（网店矩阵总览 / 平台分布与评分 / 关联网店明细 / 累计销量与独立站） |
-| `网店渠道生态与运营看板_<主体>.html` | 纯离线交互网店渠道生态与运营看板（平台占比/评分/独立站核验 + 静态 `<svg>` 保底），零外部 CDN |
-
-- 依赖扩展：`openpyxl`；可在命令行附加 `--no-deliverables` 仅输出基础 HTML/MD/JSON。
-- 兼容性参数：附加 `--basic-only` 可跳过本 Skill 兼容新增的扩展 MCP 工具调用（`estore_bigdata_cumulative_sales`、`estore_bigdata_independent_site_detail`），仅保留基础工具调用。
-- **核验与边界**：店铺销量与累计销量严格限定于平台已披露店铺/分页样本窗口，禁止加总外推为全公司营收或全网 GMV。
 
 ### 重渲染已有 JSON
 
