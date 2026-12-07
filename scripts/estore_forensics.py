@@ -44,7 +44,7 @@ def analyze_estore_forensics(
                 "title": "关联网店中存在异名所属企业（需区分自营与经销）",
                 "risk_level": "中关注" if non_self / len(stores) >= 0.5 else "提示参考",
                 "evidence": f"当前页 {len(stores)} 家关联网店中，直属目标企业主体 {self_cnt} 家，其余 {non_self} 家登记在其他主体名下（示例：{'、'.join(list(dict.fromkeys(other_owners))[:3]) or '-'}）。",
-                "action": "严禁将非直属主体店铺销售额直接并入目标公司电商自营营收，应结合股权/授权关系剥离经销与代运营渠道。",
+                "action": "注意区分，不宜直接将非直属主体店铺销售额直接并入目标公司电商自营营收，应结合股权/授权关系剥离经销与代运营渠道。",
             })
         if closed_cnt > 0:
             findings.append({
@@ -92,7 +92,7 @@ def analyze_estore_forensics(
         ext_third_party = [o for o in set(other_owners) if o not in matched_aff]
         cross_rows.append({
             "核验维度": "异名店铺主体与持股子公司/分支穿透对照",
-            "来源MCP": "enterprise-mcp-server",
+            "来源MCP": "工商与网店商标专项数据",
             "核查结果": f"穿透子公司/分支 {len(affs)} 家；异名店铺所属主体中命中集团关联方 {len(matched_aff)} 家、外部/未穿透主体 {len(ext_third_party)} 家",
             "关注级别": "中关注" if ext_third_party else "提示参考",
         })
@@ -100,7 +100,7 @@ def analyze_estore_forensics(
         tm_val = int(cross_probe.get("tm_valid") or 0)
         cross_rows.append({
             "核验维度": "线上旗舰店与商标品牌底座对齐",
-            "来源MCP": "trademark-mcp-server",
+            "来源MCP": "工商与网店商标专项数据",
             "核查结果": f"主体商标总量 {tm_cnt} 件（当前有效 {tm_val} 件），对照关联网店 {len(stores)} 家",
             "关注级别": "中关注" if (stores and tm_val == 0) else "提示参考",
         })
@@ -123,7 +123,7 @@ def analyze_estore_forensics(
             rel_txt = str(top_sub.get("relation") or "集团关联运营主体（独立口径）")
             cross_rows.append({
                 "核验维度": "控股/同品牌运营主体电商补采（独立口径）",
-                "来源MCP": "enterprise + estore-mcp-server",
+                "来源MCP": "工商与网店商标专项数据",
                 "核查结果": "；".join(
                     f"{x['subsidiary']}（{x.get('relation', '独立口径')}；店铺 {x.get('shop_count', '-')} 家、商品 {x.get('item_count', '-')} 件、评分 {x['avg_rate']}、最早开店 {x['earliest_open']}、覆盖 {x['category_count']} 类：{x['categories'] or '-'}）"
                     for x in sub_ecs[:3]
@@ -135,7 +135,7 @@ def analyze_estore_forensics(
                 "title": f"母体直属网店稀少（仅 {len(stores)} 家），穿透命中核心运营主体「{top_sub['subsidiary']}」（{top_sub.get('shop_count', '-')} 店 / {top_sub.get('item_count', '-')} 商品 / {top_sub['category_count']} 类目）",
                 "risk_level": "中关注",
                 "evidence": f"母体仅返回 {len(stores)} 家关联网店，但{rel_txt}「{top_sub['subsidiary']}」最早开店 {top_sub['earliest_open']}、店铺 {top_sub.get('shop_count', '-')} 家、商品 {top_sub.get('item_count', '-')} 件、平均评分 {top_sub['avg_rate']}、覆盖 {top_sub['category_count']} 个类目（{top_sub['categories'] or '-'}）。",
-                "action": "建议以实际电商运营主体单独运行 estore-skill 获取完整旗舰店明细，严禁与母公司口径混同或重复加总。",
+                "action": "建议以实际电商运营主体单独检索获取完整旗舰店明细，避免与母公司口径混同或重复加总。",
             })
 
     if not findings:
