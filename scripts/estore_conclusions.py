@@ -105,7 +105,7 @@ def _pagination_gate(report: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = False, is_l4: bool = False) -> Tuple[str, float]:
     if is_l4:
-        return "高置信(跨源核验)", 1.0
+        return "高置信(多维核验)", 1.0
     if is_stats:
         return "高置信(全量统计)", 0.95
     trunc = gate.get("truncated") or []
@@ -113,7 +113,7 @@ def _detail_conf(sample_n: int, gate: Mapping[str, Any], *, is_stats: bool = Fal
         return f"中置信(样本{sample_n}条)", 0.85
     if trunc and sample_n > 0:
         lbl, f, t = trunc[0]
-        return f"样本观察({f}/{t}条，建议--max-pages 5)", 0.68
+        return f"样本观察({f}/{t}条，可扩样复核)", 0.68
     if sample_n > 0:
         return f"样本观察(样本{sample_n}条)", 0.72
     return "线索观察(待补采)", 0.60
@@ -216,7 +216,7 @@ def _apply_conclusions(
             extra_bits.append(consolidated_limit_note)
         if gate["small_truncated"]:
             lbl, f, t = gate["truncated"][0]
-            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计请使用 --max-pages 5 或更高预算。"
+            gate_txt = f"采样边界提示：{lbl}当前仅采集 {f}/{t} 条，明细级规律标注为「样本观察」，如需全量统计可扩大分页采样范围复核。"
             if "采样边界提示" not in str(caliber.get("limit") or ""):
                 extra_bits.append(gate_txt)
         if extra_bits:
@@ -231,11 +231,13 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     gate = _pagination_gate(report)
     out: List[Dict[str, Any]] = []
 
-    for fd in (f.get("findings") or [])[:3]:
-        is_l4 = "L4" in str(fd.get("layer") or "")
-        conf, cs = _detail_conf(len((core.get("estore_channel") or {}).get("stores") or []), gate, is_l4=is_l4)
+    for fd in (f.get("findings") or [])[:4]:
+        raw_layer = str(fd.get("layer") or "网店渠道分析")
+        is_multi = "穿透" in raw_layer or "集团" in raw_layer
+        layer_clean = re.sub(r"^L[1-4][\-—:：\s]*", "", raw_layer).strip() or "网店渠道分析"
+        conf, cs = _detail_conf(len((core.get("estore_channel") or {}).get("stores") or []), gate, is_l4=is_multi)
         out.append(_mk(
-            str(fd.get("risk_level") or "核心发现"), conf, cs, str(fd.get("layer") or "L3网店分析"),
+            str(fd.get("risk_level") or "核心发现"), conf, cs, layer_clean,
             str(fd.get("title") or "-"),
             str(fd.get("evidence") or "-"),
             str(fd.get("action") or "区分自营与关联经销主体，避免渠道营收混算"),
@@ -244,10 +246,10 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
     for cv in (f.get("cross_verifications") or [])[:2]:
         conf, cs = _detail_conf(0, gate, is_l4=True)
         out.append(_mk(
-            str(cv.get("关注级别") or "提示参考"), conf, cs, f"L4{cv.get('核验维度', '跨源核验')}",
+            str(cv.get("关注级别") or "提示参考"), conf, cs, f"{cv.get('核验维度', '多维核验')}",
             str(cv.get("核查结果") or "-"),
-            f"来源：{cv.get('来源MCP', '-')}",
-            "将集团核心运营子公司纳入电商监测主口径，结合商标权属核验旗舰店授权链路",
+            f"来源：{cv.get('来源MCP', '公开工商与网店数据')}",
+            "将集团核心运营主体纳入电商监测主口径，按所属主体独立分列，结合商标权属核验旗舰店授权链路",
         ))
     return out
 

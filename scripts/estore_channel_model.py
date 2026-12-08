@@ -111,6 +111,7 @@ def build_estore_channel_model(payload: Mapping[str, Any], *, dry_run: bool = Fa
             sample_sales_sum += sale_val
             sample_sales_n += 1
         store_rows.append({
+            "entity_group": _text(s.get("所属主体"), "母公司本级"),
             "shop_name": _text(s.get("店铺名称")),
             "owner": _text(s.get("所属企业")),
             "relation_note": _text(s.get("关联性质"), "关联记录不等于查询主体自营证明"),
@@ -128,19 +129,41 @@ def build_estore_channel_model(payload: Mapping[str, Any], *, dry_run: bool = Fa
             "sku_count": _text(s.get("在售商品数")),
         })
 
+    sub_agg = dict(core.get("subsidiary_aggregation") or {}) if isinstance(core.get("subsidiary_aggregation"), Mapping) else {}
+    parent_cnt = sum(1 for r in store_rows if r.get("entity_group") == "母公司本级")
+    sub_cnt = len(store_rows) - parent_cnt
+
     disclosures: List[str] = [
-        "【边界声明】上游接口返回的电商店铺属于“关联检索记录”，不等于查询主体 100% 自营或经审计控股店铺。",
+        "【边界声明】公开电商店铺属于“关联检索记录”，不等于查询主体 100% 自营或经审计控股店铺。",
         "【严禁外推 GMV】本台账与看板汇总的销售额/销量仅限当前分页成功返回样本，不可外推为企业全网 GMV 或年度总营业收入。",
     ]
+    if sub_agg.get("triggered"):
+        disclosures.append(
+            f"【母子公司分列口径】{sub_agg.get('trigger_reason') or '已按所属主体分列母公司本级与核心运营主体网店明细'}；"
+            f"当前明细含母公司本级 {parent_cnt} 家、核心运营主体 {sub_cnt} 家，各主体独立展示，不作未去重并表累加。"
+        )
     if dry_run or ds.get("dry_run"):
         disclosures.append("当前使用样例骨架数据进行离线看板与台账验证，实际数值需运行非 dry-run 实测。")
 
+    sample_store_kpi = (
+        {
+            "label": "母公司 / 运营主体明细",
+            "value": f"{parent_cnt} / {sub_cnt} 家",
+            "hint": "按「所属主体」独立标注，不作未去重并表累加",
+        }
+        if sub_agg.get("triggered")
+        else {
+            "label": "当前页样本店铺数",
+            "value": str(len(store_rows)),
+            "hint": "本次实际落盘关联网店明细数",
+        }
+    )
     kpis = [
-        {"label": "国内/关联标称网店", "value": _text(profile_kv.get("国内网店数") or product_kv.get("电商店铺数") or str(len(store_rows))), "hint": "上游概况字段标称网店数（不等同全自营）"},
+        {"label": "母公司标称网店", "value": _text(profile_kv.get("国内网店数") or product_kv.get("电商店铺数") or str(parent_cnt)), "hint": "母公司概况字段标称网店数（不等同全自营）"},
         {"label": "覆盖电商平台数", "value": str(len(plat_rows)), "hint": _text(profile_kv.get("覆盖平台") or product_kv.get("电商来源平台"))},
-        {"label": "当前页样本店铺数", "value": str(len(store_rows)), "hint": "本次接口实际落盘关联网店明细数"},
-        {"label": "样本累计销售额(当前页)", "value": f"¥{sample_sales_sum/1e8:.2f}亿" if sample_sales_sum >= 1e8 else (f"¥{sample_sales_sum/1e4:.1f}万" if sample_sales_sum >= 1e4 else (f"¥{sample_sales_sum:,.0f}" if sample_sales_n else "-")), "hint": "仅加总当前返回页非空店铺销售额样本，严禁外推全网GMV"},
-        {"label": "独立站 / 累计监控线索", "value": f"{len(indep_sites)} / {len(cum_sales)}", "hint": "独立站详情与月度累计扩展接口返回条数"},
+        sample_store_kpi,
+        {"label": "样本累计销售额(当前页)", "value": f"¥{sample_sales_sum/1e8:.2f}亿" if sample_sales_sum >= 1e8 else (f"¥{sample_sales_sum/1e4:.1f}万" if sample_sales_sum >= 1e4 else (f"¥{sample_sales_sum:,.0f}" if sample_sales_n else "-")), "hint": "仅汇总当前列示非空店铺样本，分主体核验、不外推全网GMV"},
+        {"label": "独立站 / 累计监控线索", "value": f"{len(indep_sites)} / {len(cum_sales)}", "hint": "独立站详情与月度累计扩展记录条数"},
     ]
 
     return {
@@ -152,6 +175,9 @@ def build_estore_channel_model(payload: Mapping[str, Any], *, dry_run: bool = Fa
         "product_overview": [{"label": k, "value": _text(v)} for k, v in product_kv.items()],
         "platforms": plat_rows,
         "stores": store_rows,
+        "parent_store_count": parent_cnt,
+        "subsidiary_store_count": sub_cnt,
+        "subsidiary_aggregation": sub_agg,
         "cumulative_sales": cum_sales,
         "indep_sites": indep_sites,
         "metrics": metrics,

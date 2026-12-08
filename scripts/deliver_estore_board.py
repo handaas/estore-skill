@@ -93,8 +93,44 @@ def render_estore_board_html(payload: Mapping[str, Any]) -> str:
         + "".join(f'<div>• {_esc(d)}</div>' for d in model.get("disclosures") or [])
         + "</div>"
     )
+    sub_agg = model.get("subsidiary_aggregation") if isinstance(model.get("subsidiary_aggregation"), Mapping) else {}
+    sub_agg_html = ""
+    if sub_agg.get("triggered"):
+        sub_list = [x for x in (sub_agg.get("subsidiaries") or []) if isinstance(x, Mapping)]
+        parent_row = (
+            f'<tr><td><span class="badge">母公司本级</span></td>'
+            f'<td><strong>{_esc(sub_agg.get("parent_entity") or model.get("subject_name"))}</strong></td>'
+            f'<td>查询主体本级</td>'
+            f'<td>{_esc(sub_agg.get("parent_store_count", 0))}</td>'
+            f'<td>-</td><td>-</td><td>-</td></tr>'
+        )
+        sub_tr = "".join(
+            f'<tr><td><span class="badge" style="background:#fef3c7;color:#92400e;">核心运营主体</span></td>'
+            f'<td><strong>{_esc(x.get("entity"))}</strong></td>'
+            f'<td>{_esc(x.get("relation"))}</td>'
+            f'<td>{_esc(x.get("fetched_store_count", 0))}（标称 {_esc(x.get("profile_shop_count", "-"))}）</td>'
+            f'<td>{_esc(x.get("profile_item_count", "-"))}</td>'
+            f'<td>{_esc(x.get("avg_rate", "-"))} / {_esc(x.get("earliest_open", "-"))}</td>'
+            f'<td>{_esc(x.get("categories", "-"))}</td></tr>'
+            for x in sub_list
+        )
+        sub_agg_html = (
+            '<div class="card">'
+            '<div class="panel-title">集团母公司与核心运营主体网店分布对照（分主体独立列示）</div>'
+            f'<div style="font-size:12px;color:var(--muted);margin-bottom:10px;">{_esc(sub_agg.get("trigger_reason"))}；{_esc(sub_agg.get("dedup_note"))}</div>'
+            '<table><thead><tr><th>层级标注</th><th>主体全称</th><th>关联性质</th><th>采得明细/标称店数</th><th>在售商品数</th><th>评分 / 最早开店</th><th>核心类目</th></tr></thead>'
+            f'<tbody>{parent_row}{sub_tr}</tbody></table></div>'
+        )
+
+    entity_opts = list(dict.fromkeys(str(s.get("entity_group") or "母公司本级") for s in (model.get("stores") or [])))
+    ent_sel_html = (
+        '<select id="entSel" onchange="filterEstore()"><option value="">全部主体</option>'
+        + "".join(f'<option value="{_esc(e)}">{_esc(e)}</option>' for e in entity_opts)
+        + '</select>'
+    )
     store_rows = "".join(
-        f'<tr data-status="{_esc(s["status"])}">'
+        f'<tr data-status="{_esc(s["status"])}" data-entity="{_esc(s.get("entity_group", "母公司本级"))}">'
+        f'<td><span class="badge" style="{"background:#fef3c7;color:#92400e;" if s.get("entity_group", "母公司本级") != "母公司本级" else ""}">{_esc(s.get("entity_group", "母公司本级"))}</span></td>'
         f'<td><strong>{_esc(s["shop_name"])}</strong></td>'
         f'<td>{_esc(s["owner"])}</td>'
         f'<td><span class="badge">{_esc(s["relation_note"])}</span></td>'
@@ -104,7 +140,7 @@ def render_estore_board_html(payload: Mapping[str, Any]) -> str:
         f'<td>{_esc(s["fans_display"])}</td>'
         f'<td>{_esc(s["score"])}</td></tr>'
         for s in model.get("stores") or []
-    ) or '<tr><td colspan="8" style="color:#64748b;">当前未返回关联网店记录。</td></tr>'
+    ) or '<tr><td colspan="9" style="color:#64748b;">当前未返回关联网店记录。</td></tr>'
 
     indep_card_html = ""
     if ext_on:
@@ -188,14 +224,16 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
   {disc_html}
   <div class="kpi-grid">{kpi_html}</div>
   {charts_html}
+  {sub_agg_html}
   {forensics_html}
   <div class="card">
     <div class="panel-title">关联网店当前响应明细与归属核验</div>
     <div class="filter-bar">
-      <input id="qStore" type="search" placeholder="筛选店铺或所属企业..." oninput="filterEstore()">
+      <input id="qStore" type="search" placeholder="筛选店铺、所属主体或所属企业..." oninput="filterEstore()">
+      {ent_sel_html}
       <select id="stSel" onchange="filterEstore()"><option value="">全部状态</option><option value="在营">在营</option><option value="已下线">已下线</option></select>
     </div>
-    <table><thead><tr><th>店铺名称</th><th>所属企业</th><th>关联性质说明</th><th>开店时间</th><th>状态</th><th>销售额样本</th><th>粉丝数</th><th>评分</th></tr></thead><tbody id="storeBody">{store_rows}</tbody></table>
+    <table><thead><tr><th>所属主体</th><th>店铺名称</th><th>所属企业</th><th>关联性质说明</th><th>开店时间</th><th>状态</th><th>销售额样本</th><th>粉丝数</th><th>评分</th></tr></thead><tbody id="storeBody">{store_rows}</tbody></table>
   </div>
   {indep_card_html}
 </div>
@@ -204,8 +242,10 @@ table{{width:100%;border-collapse:collapse;font-size:13px;}}th{{background:var(-
 function filterEstore(){{
   var q=(document.getElementById('qStore').value||'').trim().toLowerCase();
   var st=document.getElementById('stSel').value||'';
+  var entEl=document.getElementById('entSel');
+  var ent=entEl?(entEl.value||''):'';
   document.querySelectorAll('#storeBody tr[data-status]').forEach(function(tr){{
-    var ok=(!q||tr.textContent.toLowerCase().indexOf(q)>=0)&&(!st||tr.getAttribute('data-status')===st);
+    var ok=(!q||tr.textContent.toLowerCase().indexOf(q)>=0)&&(!st||tr.getAttribute('data-status')===st)&&(!ent||tr.getAttribute('data-entity')===ent);
     tr.style.display=ok?'':'none';
   }});
 }}

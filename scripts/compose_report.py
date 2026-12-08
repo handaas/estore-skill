@@ -426,6 +426,64 @@ def _platform_rows_from_list(platform_list: Sequence[str]) -> List[Dict[str, Any
     return out
 
 
+def _parse_store_rows(
+    store: Any,
+    query_enterprise: str = "",
+    *,
+    entity_group: str = "母公司本级",
+    relation_override: str = "",
+) -> List[Dict[str, Any]]:
+    st = store if isinstance(store, dict) else {}
+    store_rows: List[Dict[str, Any]] = []
+    eshop_list = st.get("eshopList") if isinstance(st, dict) else None
+    if not isinstance(eshop_list, list):
+        eshop_list = _first_list(st)
+    for item in eshop_list:
+        if not isinstance(item, dict):
+            continue
+        bs = item.get("businessStatistics") or {}
+        owner = _text(item.get("enterpriseName")) or "-"
+        if relation_override:
+            relation = relation_override
+            if owner == "-" and entity_group != "母公司本级":
+                owner = entity_group
+        elif owner == "-":
+            relation = "公开关联记录，所属企业未披露"
+        elif query_enterprise and owner == query_enterprise:
+            relation = "关联企业与查询主体同名（不等同自营证明）"
+        else:
+            relation = "异名主体关联记录（需核验股权或授权关系）"
+        store_rows.append({
+            "所属主体": entity_group,
+            "店铺名称": _text(item.get("eshopName")) or "-",
+            "所属企业": owner,
+            "关联性质": relation,
+            "链接": _text(item.get("eshopUrl")) or "-",
+            "开店时间": _text(item.get("eshopFoundTime")) or "-",
+            "状态": ("已下线" if item.get("isExpired") else "在营") if item.get("isExpired") is not None else "-",
+            "销售额": _text(bs.get("totalSaleAmount")) or "-",
+            "销量": _text(bs.get("totalSaleQty")) or "-",
+            "粉丝数": _text(bs.get("fans")) or "-",
+            "好评率": _text(bs.get("favorableRate")) or "-",
+            "综合评分": _text(bs.get("eshopComprehensiveScore")) or "-",
+            "在售商品数": _text(bs.get("eshopProductCount")) or "-",
+        })
+    return store_rows
+
+
+def _extract_brand_root(enterprise: str) -> str:
+    root = re.sub(
+        r"^(?:中国|北京市?|上海市?|深圳市?|广州市?|杭州市?|天津市?|重庆市?|苏州市?|成都市?|武汉市?|南京市?|珠海市?|广东省?|浙江省?|江苏省?)",
+        "",
+        str(enterprise or "").strip(),
+    )
+    root = re.split(
+        r"(?:科技|技术|集团|控股|电子|通讯|网络|信息|股份|有限|责任|实业|商业|电器|汽车|新能源|生物|医疗|投资|发展|国际|工业|制造|软件)",
+        root,
+    )[0].strip("()（）")
+    return root
+
+
 def build_core_analysis(profile: Any, product: Any, store: Any, query_enterprise: str = "") -> Dict[str, Any]:
     p = profile if isinstance(profile, dict) else {}
     prod = product if isinstance(product, dict) else {}
@@ -472,38 +530,8 @@ def build_core_analysis(profile: Any, product: Any, store: Any, query_enterprise
     if isinstance(sources, list) and sources:
         product_kv["电商来源平台"] = "、".join(str(x) for x in sources if x)
 
-    # 电商店铺信息表 — 真实字段：eshopList[{eshopName, eshopUrl, eshopFoundTime,
-    # isExpired, businessStatistics:{totalSaleAmount, totalSaleQty, fans,
-    # favorableRate, eshopComprehensiveScore, eshopProductCount}}]。
-    store_rows: List[Dict[str, Any]] = []
-    eshop_list = st.get("eshopList") if isinstance(st, dict) else None
-    if not isinstance(eshop_list, list):
-        eshop_list = _first_list(st)
-    for item in eshop_list:
-        if not isinstance(item, dict):
-            continue
-        bs = item.get("businessStatistics") or {}
-        owner = _text(item.get("enterpriseName")) or "-"
-        if owner == "-":
-            relation = "上游仅返回关联记录，所属企业未知"
-        elif query_enterprise and owner == query_enterprise:
-            relation = "上游关联企业与查询主体同名，不等于自营证明"
-        else:
-            relation = "上游关联记录，所属企业与查询主体不同或待核验"
-        store_rows.append({
-            "店铺名称": _text(item.get("eshopName")) or "-",
-            "所属企业": owner,
-            "关联性质": relation,
-            "链接": _text(item.get("eshopUrl")) or "-",
-            "开店时间": _text(item.get("eshopFoundTime")) or "-",
-            "状态": ("已下线" if item.get("isExpired") else "在营") if item.get("isExpired") is not None else "-",
-            "销售额": _text(bs.get("totalSaleAmount")) or "-",
-            "销量": _text(bs.get("totalSaleQty")) or "-",
-            "粉丝数": _text(bs.get("fans")) or "-",
-            "好评率": _text(bs.get("favorableRate")) or "-",
-            "综合评分": _text(bs.get("eshopComprehensiveScore")) or "-",
-            "在售商品数": _text(bs.get("eshopProductCount")) or "-",
-        })
+    # 电商店铺信息表 — 真实字段：eshopList[...]
+    store_rows = _parse_store_rows(st, query_enterprise, entity_group="母公司本级")
 
     # 派生：平台分布（优先 profile.domesticEshopPlatformList，回退 product.ecSources）。
     platform_rows: List[Dict[str, Any]] = []
@@ -518,7 +546,7 @@ def build_core_analysis(profile: Any, product: Any, store: Any, query_enterprise
          "chart": {"name": "平台", "value": "店铺/商品数", "orient": "v"},
          "columns": [("平台", "平台"), ("店铺/商品数", "店铺/商品数")]},
         {"key": "store_table", "title": "电商关联网店信息", "kind": "table", "note": f"当前响应展示 {len(store_rows)} 家关联网店；仅为本次返回记录，不代表全部店铺或平台覆盖，关联不等于查询主体自营",
-         "columns": [("店铺名称", "店铺名称"), ("所属企业", "所属企业"), ("关联性质", "关联性质"), ("链接", "链接"), ("开店时间", "开店时间"), ("状态", "状态"), ("销售额", "销售额"), ("粉丝数", "粉丝数"), ("好评率", "好评率"), ("综合评分", "综合评分")]},
+         "columns": [("所属主体", "所属主体"), ("店铺名称", "店铺名称"), ("所属企业", "所属企业"), ("关联性质", "关联性质"), ("链接", "链接"), ("开店时间", "开店时间"), ("状态", "状态"), ("销售额", "销售额"), ("粉丝数", "粉丝数"), ("好评率", "好评率"), ("综合评分", "综合评分")]},
     ]
     return {
         "sections": sections,
@@ -533,6 +561,7 @@ def build_records(core: Mapping[str, Any]) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for item in core.get("store_table") or []:
         rows.append({
+            "所属主体": item.get("所属主体") or "母公司本级",
             "店铺名称": item.get("店铺名称") or "-",
             "所属企业": item.get("所属企业") or "-",
             "关联性质": item.get("关联性质") or "-",
@@ -541,7 +570,7 @@ def build_records(core: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "销售额": item.get("销售额") or "-",
             "粉丝数": item.get("粉丝数") or "-",
         })
-    return rows[:20]
+    return rows[:25]
 
 
 def build_insights(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
@@ -702,7 +731,14 @@ def build_abstract(subject: Mapping[str, Any], core: Mapping[str, Any], metrics:
 # Dry-run sample
 # --------------------------------------------------------------------------- #
 
-def build_dry_run_payload(raw: str, keyword_type: str, *, include_extended: bool = True, deep_probe: bool = True) -> Dict[str, Any]:
+def build_dry_run_payload(
+    raw: str,
+    keyword_type: str,
+    *,
+    include_extended: bool = True,
+    deep_probe: bool = True,
+    include_subsidiaries: bool = False,
+) -> Dict[str, Any]:
     import copy as _copy
     try:
         sample = load_json_file(SAMPLE_PATH)
@@ -712,12 +748,26 @@ def build_dry_run_payload(raw: str, keyword_type: str, *, include_extended: bool
     subject = sample.get("subject") or {"enterprise": raw, "matchKeyword": raw, "keywordType": keyword_type, "match_raw": raw}
     subject = {**subject, "match_raw": raw, "keywordType": keyword_type}
     core = _copy.deepcopy(sample.get("core_analysis") or {})
+    for row in core.get("store_table") or []:
+        if isinstance(row, dict) and not row.get("所属主体"):
+            row["所属主体"] = "母公司本级"
     if not include_extended:
         core.pop("cumulative_sales_ext", None)
         core.pop("indep_site_ext", None)
     _, st_aud = clean_estore_payload(core.get("store_table") or [], dataset="关联网店明细", key_fields=("店铺名称", "所属企业"), date_fields=("开店时间",))
     metrics = sample.get("metrics") or []
     report = _assemble(subject, core, metrics, dry_run=True)
+    if include_subsidiaries:
+        report["core_analysis"]["subsidiary_aggregation"] = {
+            "triggered": True,
+            "trigger_reason": "已开启核心运营子公司网店补充采集（演练样例）",
+            "parent_entity": str(subject.get("enterprise") or raw),
+            "parent_store_count": len(core.get("store_table") or []),
+            "subsidiary_store_count": 0,
+            "combined_display_rows": len(core.get("store_table") or []),
+            "subsidiaries": [],
+            "dedup_note": "母公司本级与核心运营主体按独立口径分列标注，不作未去重累加。",
+        }
     model = build_estore_channel_model(report, dry_run=True)
     report["core_analysis"]["estore_channel"] = model
     report["core_analysis"]["estore_forensics"] = analyze_estore_forensics(
@@ -730,6 +780,7 @@ def build_dry_run_payload(raw: str, keyword_type: str, *, include_extended: bool
     report["data_source"]["enabled_modules"] = {
         "extended_enabled": bool(include_extended),
         "deep_probe_enabled": bool(deep_probe),
+        "include_subsidiaries": bool(include_subsidiaries),
     }
     return synthesize_estore_conclusions(report)
 
@@ -800,6 +851,7 @@ def build_payload(
     include_extended: bool = False,
     deep_probe: bool = False,
     probe_top: int = 10,
+    include_subsidiaries: bool = False,
 ) -> Dict[str, Any]:
     resolved = resolve_enterprise_name(raw)
     if not resolved.get("resolved"):
@@ -849,66 +901,178 @@ def build_payload(
         report.setdefault("data_source", {}).setdefault("products", []).append({"name": "电商累计销售概况", "product_id": "684ad781d4819127431fa016"})
     if include_extended and isinstance(indep_raw, dict) and not _is_api_error(indep_raw):
         report.setdefault("data_source", {}).setdefault("products", []).append({"name": "独立站网店详情", "product_id": "670781407427e966078e3b28"})
-    model = build_estore_channel_model(report, dry_run=False)
-    report["core_analysis"]["estore_channel"] = model
-    probe_res = probe_estore_cross(enterprise) if (deep_probe and probe_top > 0) else None
-    # Subsidiary / sibling-brand operating entity e-commerce enrichment when holding company returns sparse direct stores (<=1)
-    if (
-        deep_probe
-        and isinstance(probe_res, dict)
-        and probe_res.get("probed")
-        and len(model.get("stores") or []) <= 1
-    ):
-        affs = [a for a in (probe_res.get("affiliate_names") or []) if a and a != enterprise]
-        tier1_kws = ("电商", "通讯", "终端", "商业", "零售", "之家", "商贸", "贸易", "销售", "网络", "电子")
-        ranked_subs = sorted(
-            affs,
-            key=lambda n: (0 if any(k in n for k in tier1_kws) else 1, len(n)),
-        )[:3]
-        candidates: List[tuple[str, str]] = [(s, "对外投资/关联子公司（独立口径）") for s in ranked_subs]
 
-        def _probe_ec_candidates(cands: List[tuple[str, str]]) -> List[Dict[str, Any]]:
-            found: List[Dict[str, Any]] = []
+    probe_res = probe_estore_cross(enterprise) if ((deep_probe and probe_top > 0) or include_subsidiaries) else None
+    parent_store_rows = list(report["core_analysis"].get("store_table") or [])
+    parent_store_count = len(parent_store_rows)
+
+    # Group-parent -> core operating subsidiary store auto-aggregation (strictly single-MCP own tools)
+    should_probe_subs = bool(include_subsidiaries or (deep_probe and parent_store_count <= 1))
+    sub_agg: Dict[str, Any] = {
+        "triggered": False,
+        "trigger_reason": "",
+        "parent_entity": enterprise,
+        "parent_store_count": parent_store_count,
+        "subsidiary_store_count": 0,
+        "combined_display_rows": parent_store_count,
+        "subsidiaries": [],
+        "dedup_note": "母公司本级与各核心运营主体按独立口径分列标注，不作未去重并表累加。",
+    }
+    if should_probe_subs:
+        tier1_kws = ("电商", "通讯", "终端", "商业", "零售", "之家", "商贸", "贸易", "销售", "网络", "电子", "科技", "技术")
+        checked_names: set[str] = {enterprise}
+        sub_profiles: List[Dict[str, Any]] = []
+
+        def _probe_ec_candidates(cands: List[tuple[str, str]]) -> None:
             for sname, rel in cands:
+                if not sname or sname in checked_names:
+                    continue
+                checked_names.add(sname)
                 sp = _safe_call(T_PRODUCT, {"matchKeyword": sname, "keywordType": "name"})
-                if isinstance(sp, dict) and not _is_api_error(sp) and (sp.get("ecShopNumber") or sp.get("ecShopItemCategories") or sp.get("ecShopAvgRates")):
+                if isinstance(sp, dict) and not _is_api_error(sp) and (
+                    sp.get("ecShopNumber") or sp.get("ecShopItemCategories") or sp.get("ecShopAvgRates") or sp.get("ecShopItemCount")
+                ):
                     cats = sp.get("ecShopItemCategories") or []
-                    found.append({
+                    srcs = sp.get("ecSources") or []
+                    sc_int = _int(sp.get("ecShopNumber")) or 0
+                    ic_int = _int(sp.get("ecShopItemCount")) or 0
+                    sub_profiles.append({
                         "subsidiary": sname,
                         "relation": rel,
                         "shop_count": sp.get("ecShopNumber") if sp.get("ecShopNumber") is not None else "-",
+                        "shop_count_num": sc_int,
                         "item_count": sp.get("ecShopItemCount") if sp.get("ecShopItemCount") is not None else "-",
+                        "item_count_num": ic_int,
                         "avg_rate": sp.get("ecShopAvgRates") if sp.get("ecShopAvgRates") is not None else "-",
                         "earliest_open": str(sp.get("ecShopEarliestFoundTime") or "-"),
                         "categories": "、".join(str(x) for x in cats[:6]) if isinstance(cats, list) else "-",
                         "category_count": len(cats) if isinstance(cats, list) else 0,
+                        "sources": [str(x) for x in srcs if x] if isinstance(srcs, list) else [],
                     })
-            return found
 
-        sub_profiles = _probe_ec_candidates(candidates)
+        if isinstance(probe_res, dict) and probe_res.get("probed"):
+            affs = [a for a in (probe_res.get("affiliate_names") or []) if a and a != enterprise]
+            ranked_affs = sorted(
+                list(dict.fromkeys(affs)),
+                key=lambda n: (0 if any(k in n for k in tier1_kws) else 1, len(n)),
+            )[:5]
+            _probe_ec_candidates([(s, "对外投资/关联子公司") for s in ranked_affs])
+
         # Fallback for VIE / holding groups whose operating entities are sister brand companies (e.g. 小米通讯技术有限公司)
-        if not sub_profiles:
-            brand_root = re.sub(
-                r"^(?:北京|上海|深圳|广州|杭州|天津|重庆|苏州|成都|武汉|南京|珠海|广东|浙江|江苏|中国)",
-                "",
-                enterprise,
-            )
-            brand_root = re.split(r"(?:科技|技术|集团|控股|电子|通讯|网络|信息|股份|有限|责任|实业|商业|电器|汽车)", brand_root)[0].strip("()（）")
+        strong_hits = [x for x in sub_profiles if int(x.get("shop_count_num") or 0) >= 2]
+        if len(strong_hits) < 2:
+            brand_root = _extract_brand_root(enterprise)
             if 2 <= len(brand_root) <= 6:
-                fres = _safe_call(T_FUZZY, {"matchKeyword": brand_root, "pageIndex": 1, "pageSize": 10})
-                fnames = [
-                    str(it.get("name") or "").strip()
-                    for it in _first_list(fres)
-                    if isinstance(it, dict) and str(it.get("name") or "").strip() not in ("", enterprise)
-                    and brand_root in str(it.get("name") or "")
-                ]
+                fres = _safe_call(T_FUZZY, {"matchKeyword": brand_root, "pageIndex": 1, "pageSize": 12})
+                fnames = []
+                for it in _first_list(fres):
+                    if not isinstance(it, dict):
+                        continue
+                    nm = str(it.get("name") or "").strip()
+                    st_txt = str(it.get("operStatus") or "")
+                    if not nm or nm in checked_names or brand_root not in nm:
+                        continue
+                    if any(bad in st_txt for bad in ("注销", "吊销", "撤销")):
+                        continue
+                    fnames.append(nm)
                 fnames = sorted(
                     list(dict.fromkeys(fnames)),
                     key=lambda n: (0 if any(k in n for k in tier1_kws) else 1, len(n)),
-                )[:3]
-                sub_profiles = _probe_ec_candidates([(n, "同品牌候选运营主体（独立口径，需核验VIE/并表关系）") for n in fnames])
-        if sub_profiles:
+                )[:5]
+                _probe_ec_candidates([(n, "同品牌核心运营主体（独立口径）") for n in fnames])
+
+        sub_profiles.sort(
+            key=lambda x: (
+                int(x.get("shop_count_num") or 0),
+                int(x.get("item_count_num") or 0),
+                int(x.get("category_count") or 0),
+            ),
+            reverse=True,
+        )
+        if isinstance(probe_res, dict) and sub_profiles:
             probe_res["subsidiary_ec_profiles"] = sub_profiles
+
+        qualifying = [
+            x for x in sub_profiles
+            if (int(x.get("shop_count_num") or 0) >= 2)
+            or (include_subsidiaries and (int(x.get("shop_count_num") or 0) >= 1 or int(x.get("item_count_num") or 0) > 0))
+        ][:3]
+        auto_trigger = bool(parent_store_count <= 1 and any(int(x.get("shop_count_num") or 0) >= 2 for x in qualifying))
+        if qualifying and (include_subsidiaries or auto_trigger):
+            merged_rows: List[Dict[str, Any]] = []
+            seen_store_keys: set[tuple[str, str]] = set()
+            for r0 in parent_store_rows:
+                row_copy = dict(r0)
+                row_copy.setdefault("所属主体", "母公司本级")
+                merged_rows.append(row_copy)
+                seen_store_keys.add((str(row_copy.get("店铺名称") or ""), str(row_copy.get("链接") or row_copy.get("所属企业") or "")))
+
+            agg_subs: List[Dict[str, Any]] = []
+            sub_rows_added = 0
+            for sp_item in qualifying:
+                sname = str(sp_item["subsidiary"])
+                rel = str(sp_item.get("relation") or "核心运营主体")
+                sub_store_raw = _safe_call(T_STORE, {"matchKeyword": sname, "keywordType": "name"})
+                sub_store_clean, sub_aud = clean_estore_payload(sub_store_raw, dataset=f"运营主体网店明细({sname})")
+                hygiene_audits.append(sub_aud)
+                sub_rows = _parse_store_rows(
+                    sub_store_clean,
+                    sname,
+                    entity_group=sname,
+                    relation_override=f"核心运营主体补充采集（{rel}）",
+                )
+                added_for_sub = 0
+                for sr in sub_rows:
+                    sk = (str(sr.get("店铺名称") or ""), str(sr.get("链接") or sr.get("所属企业") or ""))
+                    if sk in seen_store_keys:
+                        continue
+                    seen_store_keys.add(sk)
+                    merged_rows.append(sr)
+                    added_for_sub += 1
+                    sub_rows_added += 1
+                agg_subs.append({
+                    "entity": sname,
+                    "relation": rel,
+                    "profile_shop_count": sp_item.get("shop_count", "-"),
+                    "profile_item_count": sp_item.get("item_count", "-"),
+                    "fetched_store_count": added_for_sub,
+                    "avg_rate": sp_item.get("avg_rate", "-"),
+                    "earliest_open": sp_item.get("earliest_open", "-"),
+                    "categories": sp_item.get("categories", "-"),
+                    "category_count": int(sp_item.get("category_count") or 0),
+                })
+
+            if agg_subs:
+                sub_agg = {
+                    "triggered": True,
+                    "trigger_reason": (
+                        "已开启核心运营子公司网店补充采集"
+                        if include_subsidiaries
+                        else f"母公司本级仅检出 {parent_store_count} 家网店，自动补充采集 {len(agg_subs)} 家核心运营主体网店明细"
+                    ),
+                    "parent_entity": enterprise,
+                    "parent_store_count": parent_store_count,
+                    "subsidiary_store_count": sub_rows_added,
+                    "combined_display_rows": len(merged_rows),
+                    "subsidiaries": agg_subs,
+                    "dedup_note": "母公司本级与各核心运营主体按独立口径分列标注，不作未去重并表累加。",
+                }
+                report["core_analysis"]["store_table"] = merged_rows
+                report["core_analysis"]["subsidiary_aggregation"] = sub_agg
+                for sec in report["core_analysis"].get("sections") or []:
+                    if isinstance(sec, dict) and sec.get("key") == "store_table":
+                        sec["note"] = (
+                            f"母公司本级 {parent_store_count} 家 + 核心运营主体补充 {sub_rows_added} 家（共列示 {len(merged_rows)} 家，按「所属主体」分列，不作未去重并表累加）"
+                        )
+                report["representative_records"] = build_records(report["core_analysis"])
+                report["metrics"].append({
+                    "label": "运营主体补采网店",
+                    "value": f"{sub_rows_added} 家",
+                    "hint": f"涉及 {len(agg_subs)} 家核心运营主体（独立口径分列，不与母公司重复加总）",
+                })
+
+    model = build_estore_channel_model(report, dry_run=False)
+    report["core_analysis"]["estore_channel"] = model
     report["core_analysis"]["estore_forensics"] = analyze_estore_forensics(
         model,
         cross_probe=probe_res,
@@ -919,6 +1083,7 @@ def build_payload(
     report["data_source"]["enabled_modules"] = {
         "extended_enabled": bool(include_extended),
         "deep_probe_enabled": bool(deep_probe),
+        "include_subsidiaries": bool(include_subsidiaries or sub_agg.get("triggered")),
     }
     return synthesize_estore_conclusions(report)
 
@@ -936,19 +1101,27 @@ def main() -> None:
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
     parser.add_argument("--basic-only", action="store_true", help="仅调用基础网店工具，不探测累计销量与独立站扩展接口（交付物中直接隐藏扩展板块）")
-    parser.add_argument("--probe-top", type=int, default=10, help="L4跨工商子公司归属与商标品牌穿透上限（默认10）")
-    parser.add_argument("--no-deep-probe", action="store_true", help="关闭L4跨工商与商标核验（交付物中直接隐藏L4板块）")
+    parser.add_argument("--probe-top", type=int, default=10, help="集团关联子公司归属与商标品牌核查上限（默认10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="关闭关联子公司与商标核验（交付物中直接隐藏对应板块）")
+    parser.add_argument("--include-subsidiaries", action="store_true", help="强制补充采集核心运营子公司网店明细（默认当母公司本级网店≤1且核心运营主体≥2店时自动触发）")
     parser.add_argument("--no-deliverables", action="store_true", help="跳过生成网店矩阵 Excel 与运营看板 HTML")
     args = parser.parse_args()
 
     ext_on = not args.basic_only
     deep_on = not args.no_deep_probe
     if args.dry_run:
-        payload = build_dry_run_payload(args.enterprise, args.keyword_type, include_extended=ext_on, deep_probe=deep_on)
+        payload = build_dry_run_payload(
+            args.enterprise,
+            args.keyword_type,
+            include_extended=ext_on,
+            deep_probe=deep_on,
+            include_subsidiaries=args.include_subsidiaries,
+        )
     else:
         payload = build_payload(
             args.enterprise, args.keyword_type,
             include_extended=ext_on, deep_probe=deep_on, probe_top=max(0, args.probe_top),
+            include_subsidiaries=args.include_subsidiaries,
         )
 
     payload = prepare_draft(payload)

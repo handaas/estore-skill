@@ -125,6 +125,21 @@ def build_estore_workbook(payload: Mapping[str, Any], output_path: str | pathlib
         [24, 22, 56],
         wrap_cols={3},
     )
+    sub_agg = model.get("subsidiary_aggregation") if isinstance(model.get("subsidiary_aggregation"), Mapping) else {}
+    if sub_agg.get("triggered"):
+        ws1.cell(r, 1, "集团母公司与核心运营主体网店分布对照（独立口径）").font = _SEC_FONT
+        sub_overview_rows = [
+            ["母公司本级", sub_agg.get("parent_entity") or model["subject_name"], f"采得明细 {sub_agg.get('parent_store_count', 0)} 家（独立口径）"]
+        ] + [
+            [
+                str(x.get("entity") or "-"),
+                f"标称 {x.get('profile_shop_count', '-')} 店 / {x.get('profile_item_count', '-')} 商品",
+                f"采得明细 {x.get('fetched_store_count', 0)} 家；评分 {x.get('avg_rate', '-')}；最早开店 {x.get('earliest_open', '-')}；{x.get('relation', '-')}",
+            ]
+            for x in (sub_agg.get("subsidiaries") or [])
+            if isinstance(x, Mapping)
+        ]
+        r = _table(ws1, r + 1, ["所属主体", "主体网店/商品概况", "补充采集明细与口径说明"], sub_overview_rows, [26, 26, 54], wrap_cols={1, 3})
     ws1.cell(r, 1, "网店概况与电商产品画像").font = _SEC_FONT
     kv_rows = (
         [["网店概况", kv["label"], kv["value"]] for kv in model["profile_overview"]]
@@ -159,22 +174,29 @@ def build_estore_workbook(payload: Mapping[str, Any], output_path: str | pathlib
 
     # Sheet 3: 关联网店明细
     ws3 = wb.create_sheet("关联网店明细")
-    r3 = _banner(ws3, 9, f"{model['subject_name']} · 关联网店当前响应明细", f"展示 {len(model['stores'])} 家关联网店样本（标注所属企业与关联性质）")
+    p_cnt = int(model.get("parent_store_count") or 0)
+    s_cnt = int(model.get("subsidiary_store_count") or 0)
+    s3_sub = (
+        f"母公司本级 {p_cnt} 家 + 核心运营主体补充 {s_cnt} 家（共列示 {len(model['stores'])} 家，按「所属主体」分列，不作未去重并表累加）"
+        if sub_agg.get("triggered")
+        else f"展示 {len(model['stores'])} 家关联网店样本（标注所属主体与关联性质）"
+    )
+    r3 = _banner(ws3, 10, f"{model['subject_name']} · 关联网店当前响应明细", s3_sub)
     _table(
         ws3,
         r3,
-        ["店铺名称", "所属企业", "关联性质说明", "开店时间", "状态", "销售额样本", "销量样本", "粉丝数", "综合评分"],
+        ["所属主体", "店铺名称", "所属企业", "关联性质说明", "开店时间", "状态", "销售额样本", "销量样本", "粉丝数", "综合评分"],
         [
             [
-                s["shop_name"], s["owner"], s["relation_note"], s["open_time"],
+                s.get("entity_group", "母公司本级"), s["shop_name"], s["owner"], s["relation_note"], s["open_time"],
                 s["status"], s["sales_amount_display"], s["sales_qty_display"],
                 s["fans_display"], s["score"],
             ]
             for s in model["stores"]
         ],
-        [28, 24, 30, 14, 10, 16, 14, 14, 12],
-        wrap_cols={1, 2, 3},
-        center_cols={4, 5, 9},
+        [24, 26, 24, 28, 14, 10, 16, 14, 14, 12],
+        wrap_cols={1, 2, 3, 4},
+        center_cols={5, 6, 10},
         empty_msg="当前未返回关联网店明细。",
     )
     ws3.freeze_panes = "A5"
@@ -209,7 +231,7 @@ def build_estore_workbook(payload: Mapping[str, Any], output_path: str | pathlib
     findings = [f for f in (forensics.get("findings") or []) if isinstance(f, Mapping)]
     cross_rows = [c for c in (forensics.get("cross_verifications") or []) if isinstance(c, Mapping)] if deep_on else []
     if findings or cross_rows:
-        ws5 = wb.create_sheet("归属剥离与跨源核验" if deep_on else "网店归属深度研判")
+        ws5 = wb.create_sheet("归属剥离与多维核验" if deep_on else "网店归属深度研判")
         r5 = _banner(ws5, 5, f"{model['subject_name']} · 自营/异名主体剥离与渠道穿透", "区分直属主体自营与异名关联店铺" + ("，并联动工商子公司与商标核验" if deep_on else ""))
         ws5.cell(r5, 1, "核心渠道与权属研判信号").font = _SEC_FONT
         r5 = _table(
