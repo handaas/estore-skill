@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from common import record_tool_attempt
 import json
 import os
 import threading
@@ -87,13 +88,8 @@ def _get_connection(domain: str = "own") -> Optional[Dict[str, str]]:
     return _get_experimental_connection(domain)
 
 
-def _resolve_wrapper_path() -> Optional[pathlib.Path]:
-    here = pathlib.Path(__file__).resolve()
-    for base in (here.parents[1], here.parents[2] if len(here.parents) > 2 else here.parents[1]):
-        cand = base / "assets" / "mcp_server_wrapper.py"
-        if cand.is_file():
-            return cand
-    return None
+def _resolve_wrapper_path() -> pathlib.Path:
+    return pathlib.Path(__file__).resolve().parent / "mcp_server_wrapper.py"
 
 def _sys_exec() -> str:
     py = os.environ.get("HANDAAS_MCP_PYTHON", "").strip()
@@ -246,23 +242,25 @@ async def _call_domain(domain: str, calls: List[tuple[str, str, Dict[str, Any]]]
             if conn["mode"] == "remote":
                 import httpx
                 from mcp.client.streamable_http import streamable_http_client
+                from mcp_client import _make_sse_safe_http_client
                 headers = {"Authorization": f"Bearer {conn['token']}"} if conn.get("token") else {}
                 hc = await stack.enter_async_context(
-                    httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(45, read=90), follow_redirects=True)
+                    _make_sse_safe_http_client(httpx, headers=headers, timeout=httpx.Timeout(45, read=90), follow_redirects=True)
                 )
                 r, w, _ = await stack.enter_async_context(streamable_http_client(conn["url"], http_client=hc))
             else:
                 from mcp.client.stdio import StdioServerParameters, stdio_client
                 wp = _resolve_wrapper_path()
                 sp = pathlib.Path(conn["server_path"])
-                args = [str(wp), str(sp)] if wp else [str(sp), "stdio"]
-                params = StdioServerParameters(command=_sys_exec(), args=args, cwd=str(sp.parent.parent))
+                args = [str(wp), str(sp)]
+                params = StdioServerParameters(command=_sys_exec(), args=args, cwd=str(sp.parent.parent), env=local_stdio_env())
                 r, w = await stack.enter_async_context(stdio_client(params))
             sess = await stack.enter_async_context(ClientSession(r, w))
             await sess.initialize()
             for lbl, tool, targs in batch:
                 try:
                     await _PRODUCT_RATE_LIMITER.acquire(*_product_keys_for_tool(tool))
+                    record_tool_attempt()
                     res = await sess.call_tool(tool, targs)
                     out[lbl] = _extract_result(res)
                 except Exception:
@@ -271,6 +269,57 @@ async def _call_domain(domain: str, calls: List[tuple[str, str, Dict[str, Any]]]
     await _run_batch("own", own_calls)
     await _run_batch(domain, exp_calls)
     return out
+
+
+from decimal import Decimal, InvalidOperation
+
+from mcp_server_wrapper import local_stdio_env
+
+_NICE_CLASSES_45: Dict[int, str] = {
+    1: "1-化学原料", 2: "2-颜料油漆", 3: "3-日化用品", 4: "4-燃料油脂", 5: "5-医药",
+    6: "6-金属材料", 7: "7-机械设备", 8: "8-手工器械", 9: "9-科学仪器", 10: "10-医疗器械",
+    11: "11-灯具空调", 12: "12-运输工具", 13: "13-军火烟火", 14: "14-珠宝钟表", 15: "15-乐器",
+    16: "16-办公用品", 17: "17-橡胶制品", 18: "18-皮革皮具", 19: "19-建筑材料", 20: "20-家具",
+    21: "21-厨房洁具", 22: "22-绳网袋篷", 23: "23-纱线丝", 24: "24-布料床单", 25: "25-服装鞋帽",
+    26: "26-纽扣拉链", 27: "27-地毯席垫", 28: "28-健身器材", 29: "29-食品", 30: "30-方便食品",
+    31: "31-饲料种籽", 32: "32-啤酒饮料", 33: "33-酒", 34: "34-烟草烟具", 35: "35-广告销售",
+    36: "36-金融物管", 37: "37-建筑修理", 38: "38-通讯服务", 39: "39-运输储藏", 40: "40-材料加工",
+    41: "41-教育娱乐", 42: "42-设计研究", 43: "43-餐饮住宿", 44: "44-医疗园艺", 45: "45-社会法律",
+}
+
+
+def format_source_ratio(raw: Any) -> str:
+    """Format upstream ownership/rate ratio preserving exact source precision."""
+    if raw in (None, "", "-", "—"):
+        return "-"
+    text = str(raw).strip()
+    if "%" in text:
+        return text
+    try:
+        dec = Decimal(text)
+    except InvalidOperation:
+        return text
+    if dec == 0:
+        return "0%"
+    if abs(dec) <= 1:
+        dec = dec * Decimal(100)
+    norm = format(dec.normalize(), "f")
+    if "." in norm:
+        norm = norm.rstrip("0").rstrip(".")
+    return f"{norm}%"
+
+
+def _parse_int_val(val: Any) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _parse_status_text(raw: Any) -> str:
+    if isinstance(raw, dict):
+        return str(raw.get("value") or raw.get("name") or "-").strip() or "-"
+    return str(raw or "-").strip() or "-"
 
 
 async def _probe_async(enterprise: str) -> Dict[str, Any]:
@@ -286,23 +335,112 @@ async def _probe_async(enterprise: str) -> Dict[str, Any]:
     )
     e_res = e_res if isinstance(e_res, dict) else {}
     t_res = t_res if isinstance(t_res, dict) else {}
-    invests = _first_list(e_res.get("invest"))
-    branches = _first_list(e_res.get("branch"))
-    affiliates = []
-    for row in invests + branches:
-        if isinstance(row, dict):
-            nm = str(row.get("name") or row.get("enterpriseName") or row.get("investEnterpriseName") or row.get("branchName") or "").strip()
-            if nm:
-                affiliates.append(nm)
+    invest_raw = _as_res(e_res.get("invest"))
+    branch_raw = _as_res(e_res.get("branch"))
+    invests = _first_list(invest_raw)
+    branches = _first_list(branch_raw)
+    invest_total = _parse_int_val(invest_raw.get("total")) if isinstance(invest_raw, dict) else len(invests)
+    if invest_total < len(invests):
+        invest_total = len(invests)
+    branch_total = _parse_int_val(branch_raw.get("total")) if isinstance(branch_raw, dict) else len(branches)
+    if branch_total < len(branches):
+        branch_total = len(branches)
+
+    affiliates: List[str] = []
+    invest_records: List[Dict[str, Any]] = []
+    for row in invests:
+        if not isinstance(row, dict):
+            continue
+        nm = str(row.get("name") or row.get("enterpriseName") or row.get("investEnterpriseName") or "").strip()
+        if not nm:
+            continue
+        affiliates.append(nm)
+        rc = row.get("regCapital") if isinstance(row.get("regCapital"), dict) else {}
+        addr = row.get("addressValue") if isinstance(row.get("addressValue"), dict) else {}
+        ost = _parse_status_text(row.get("operStatus"))
+        is_active = not any(k in ost for k in ("注销", "吊销", "撤销", "关闭"))
+        ratio_raw = row.get("ratio")
+        ratio_num: Optional[float] = None
+        try:
+            if ratio_raw not in (None, ""):
+                rv = float(ratio_raw)
+                ratio_num = rv * 100.0 if rv <= 1.0 else rv
+        except (TypeError, ValueError):
+            ratio_num = None
+        invest_records.append({
+            "name": nm,
+            "ratio_display": format_source_ratio(ratio_raw),
+            "ratio_num": ratio_num,
+            "reg_capital_val": rc.get("value"),
+            "reg_capital_coin": str(rc.get("coinType") or "人民币").strip(),
+            "found_time": str(row.get("foundTime") or "-").strip() or "-",
+            "oper_status": ost,
+            "is_active": is_active,
+            "province": str(addr.get("province") or "-").strip() or "-",
+            "city": str(addr.get("city") or "-").strip() or "-",
+            "legal_rep": str(row.get("legalRepresentative") or "-").strip() or "-",
+            "business": str(row.get("business") or "").strip()[:160],
+        })
+
+    branch_records: List[Dict[str, Any]] = []
+    for row in branches:
+        if not isinstance(row, dict):
+            continue
+        nm = str(row.get("name") or row.get("branchName") or "").strip()
+        if not nm:
+            continue
+        affiliates.append(nm)
+        addr = row.get("addressValue") if isinstance(row.get("addressValue"), dict) else {}
+        ost = _parse_status_text(row.get("operStatus"))
+        is_active = not any(k in ost for k in ("注销", "吊销", "撤销", "关闭"))
+        branch_records.append({
+            "name": nm,
+            "oper_status": ost,
+            "is_active": is_active,
+            "found_time": str(row.get("foundTime") or "-").strip() or "-",
+            "province": str(addr.get("province") or "-").strip() or "-",
+            "city": str(addr.get("city") or "-").strip() or "-",
+        })
+
     tm_prof = _as_res(t_res.get("tm_profile"))
-    tm_count = int(tm_prof.get("tmCount") or 0) if isinstance(tm_prof, dict) and str(tm_prof.get("tmCount") or "").isdigit() else 0
-    tm_valid = int(tm_prof.get("tmValidNumber") or 0) if isinstance(tm_prof, dict) and str(tm_prof.get("tmValidNumber") or "").isdigit() else 0
+    tm_ok = isinstance(tm_prof, dict) and "_error" not in tm_prof and any(
+        k in tm_prof for k in ("tmCount", "tmValidNumber", "tmTypeList", "tmStatusStat")
+    )
+    tm_count = _parse_int_val(tm_prof.get("tmCount")) if tm_ok else 0
+    tm_valid = _parse_int_val(tm_prof.get("tmValidNumber")) if tm_ok else 0
+    tm_invalid = _parse_int_val(tm_prof.get("tmInvalidNumber")) if tm_ok else 0
+    tm_this_year = _parse_int_val(tm_prof.get("tmNumberThisYear")) if tm_ok else 0
+    raw_types = [str(x).strip() for x in (tm_prof.get("tmTypeList") or []) if str(x).strip()] if tm_ok else []
+    covered_nums: set[int] = set()
+    for t_item in raw_types:
+        head = t_item.split("-", 1)[0].strip()
+        if head.isdigit():
+            covered_nums.add(int(head))
+    missing_classes = [_NICE_CLASSES_45[i] for i in range(1, 46) if i not in covered_nums] if tm_ok else []
+    raw_stat = tm_prof.get("tmStatusStat") if (tm_ok and isinstance(tm_prof.get("tmStatusStat"), dict)) else {}
+    tm_status_stat = {str(k): _parse_int_val(v) for k, v in raw_stat.items() if str(k).strip()}
+
     return {
-        "probed": bool(affiliates or isinstance(tm_prof, dict)),
-        "affiliate_names": list(dict.fromkeys(affiliates))[:30],
+        "probed": bool(affiliates or tm_ok),
+        "affiliate_names": list(dict.fromkeys(affiliates))[:40],
         "affiliate_count": len(set(affiliates)),
+        "invest_total": invest_total,
+        "invest_count": len(invest_records),
+        "invest_records": invest_records,
+        "branch_total": branch_total,
+        "branch_count": len(branch_records),
+        "branch_active_count": sum(1 for b in branch_records if b["is_active"]),
+        "branch_closed_count": sum(1 for b in branch_records if not b["is_active"]),
+        "branch_records": branch_records,
+        "tm_probed": tm_ok,
         "tm_count": tm_count,
         "tm_valid": tm_valid,
+        "tm_invalid": tm_invalid,
+        "tm_this_year": tm_this_year,
+        "tm_type_list": raw_types,
+        "tm_class_count": len(covered_nums) if covered_nums else len(raw_types),
+        "tm_missing_classes": missing_classes,
+        "tm_status_stat": tm_status_stat,
     }
 
 

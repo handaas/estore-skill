@@ -248,7 +248,7 @@ def _extract_findings(report: Mapping[str, Any]) -> List[Dict[str, Any]]:
         out.append(_mk(
             str(cv.get("关注级别") or "提示参考"), conf, cs, f"{cv.get('核验维度', '多维核验')}",
             str(cv.get("核查结果") or "-"),
-            f"来源：{cv.get('来源MCP', '公开工商与网店数据')}",
+            f"来源：{cv.get('数据来源') or cv.get('来源MCP') or '公开工商与网店数据'}",
             "将集团核心运营主体纳入电商监测主口径，按所属主体独立分列，结合商标权属核验旗舰店授权链路",
         ))
     return out

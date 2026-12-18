@@ -7,12 +7,15 @@ ensure_ascii=False, secret redaction, and no third-party deps in this file.
 """
 from __future__ import annotations
 
+import copy
+import functools
 import json
 import os
 import pathlib
 import sys
 import urllib.parse
-from typing import Any, Dict, Optional
+from contextvars import ContextVar
+from typing import Any, Callable, Dict, Optional
 
 SKILL_DIR = pathlib.Path(__file__).resolve().parents[1]
 EXAMPLE_CONFIG = SKILL_DIR / "assets" / "config.example.json"
@@ -145,3 +148,93 @@ def load_config(config_path: Optional[str] = None, *, allow_example: bool = Fals
     if not isinstance(data, dict):
         raise ConfigError("配置文件顶层必须是 JSON object")
     return data
+
+
+_PAID_CALL_STATE: ContextVar[Optional[Dict[str, Any]]] = ContextVar("paid_call_state", default=None)
+
+
+def paid_call_scope(function: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
+    """Reuse identical paid requests within one report, never across independent reports."""
+    @functools.wraps(function)
+    def wrapped(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        if _PAID_CALL_STATE.get() is not None:
+            return function(*args, **kwargs)
+        state: Dict[str, Any] = {"responses": {}, "executed_requests": 0, "reused_requests": 0}
+        token = _PAID_CALL_STATE.set(state)
+        try:
+            report = function(*args, **kwargs)
+            report.setdefault("data_source", {})["call_usage"] = {
+                "executed_requests": state["executed_requests"],
+                "reused_requests": state["reused_requests"],
+                "scope": "current_report_only",
+            }
+            pending_tools = sorted({
+                tool for (tool, _), response in state["responses"].items()
+                if isinstance(response, dict) and response.get("code") == "BILLING_UNKNOWN"
+            })
+            if pending_tools:
+                report["data_source"]["billing_status"] = "unconfirmed"
+                report["data_source"]["billing_unconfirmed_tools"] = pending_tools
+            return report
+        finally:
+            _PAID_CALL_STATE.reset(token)
+    return wrapped
+
+
+def record_tool_attempt() -> None:
+    """Include a tool dispatched through a separate asynchronous probe."""
+    state = _PAID_CALL_STATE.get()
+    if state is not None:
+        state["executed_requests"] += 1
+
+
+def billing_unconfirmed(value: Any, _depth: int = 0) -> Optional[Dict[str, str]]:
+    """Keep only the known billing status from supported result envelopes."""
+    if _depth > 6 or not isinstance(value, dict):
+        return None
+    if value.get("code") == "BILLING_UNKNOWN":
+        return {
+            "code": "BILLING_UNKNOWN",
+            "_error": "本次查询计费状态待确认，未重发。",
+            "billing_status": "unconfirmed",
+        }
+    for key in ("structuredContent", "structured_content", "result", "data", "_raw"):
+        pending = billing_unconfirmed(value.get(key), _depth + 1)
+        if pending:
+            return pending
+    content = value.get("content")
+    if isinstance(content, list):
+        for item in content:
+            if not isinstance(item, dict) or item.get("type") != "text":
+                continue
+            raw = item.get("text")
+            if isinstance(raw, str) and "BILLING_UNKNOWN" in raw and raw.lstrip().startswith("{"):
+                try:
+                    decoded = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                pending = billing_unconfirmed(decoded, _depth + 1)
+                if pending:
+                    return pending
+    return None
+
+
+def call_tool_once(call: Callable[[str, Dict[str, Any]], Any], tool: str, arguments: Dict[str, Any]) -> Any:
+    """Do not repay for the same tool and parameters; isolate reused mutable results."""
+    state = _PAID_CALL_STATE.get()
+    if state is None:
+        result = call(tool, arguments)
+        return billing_unconfirmed(result) or result
+    key = (tool, json.dumps(arguments, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+    if key in state["responses"]:
+        state["reused_requests"] += 1
+        return copy.deepcopy(state["responses"][key])
+    state["executed_requests"] += 1
+    try:
+        result = call(tool, arguments)
+    except Exception:
+        state["responses"][key] = {"_error": "调用失败"}
+        raise
+    result = billing_unconfirmed(result) or result
+    state["responses"][key] = copy.deepcopy(result)
+    return result

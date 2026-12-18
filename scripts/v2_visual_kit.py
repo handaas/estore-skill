@@ -12,17 +12,24 @@ import re
 import tempfile
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
-DOMAIN_NAME = '企业电商网店与线上渠道分析'
-DOMAIN_REF_BASIS = '公开主流电商平台店铺主体登记、店铺评分与商品类目分布、累计销量趋势、独立站详情，以及跨工商子公司/品牌主体与商标对齐信息。'
-BRIEF_PREFIX = '电商网店速报'
+DOMAIN_NAME = '企业电商店铺与渠道分析'
+DOMAIN_REF_BASIS = '采用公开电商店铺登记、经营状态、评分与商品类目记录，并查阅工商登记和公开商标分类。'
+BRIEF_PREFIX = '电商店铺摘要'
 LAYOUT_MODE = 'standard'
 
-DOMAIN_GLOSSARY: List[Tuple[str, str]] = [('自营与异名主体剥离', '大型品牌常由专门电商子公司或授权经销商运营旗舰店；系统区分母体直营店、子公司运营店与第三方异名店。'), ('同品牌关联主体穿透', '当母公司名下直接开店稀疏时，自动分层探查同品牌控股电商子公司并按独立口径呈现，防止漏判线上实力。'), ('关店率与异常评分清洗', '过滤重复抓取店铺与异常评分噪声，统计闭店/异常运营占比以评估线上渠道健康度。'), ('平台矩阵与品类结构', '统计天猫、京东、抖音、拼多多等平台店铺数量与主营类目分布，识别线上主力战场。'), ('独立站与出海触点', '结合独立站建站与技术特征评估品牌 DTC（直面消费者）及跨境电商布局深度。'), ('销量统计口径', '公开店铺销量为平台公开展示口径，不含私域社群及线下经销体量。')]
+DOMAIN_GLOSSARY: List[Tuple[str, str]] = [
+    ('店铺运营主体', '按平台披露信息区分公司直营、子公司运营及第三方运营店铺。'),
+    ('关联企业店铺', '关联企业名下店铺单列，保留各自主体名称。'),
+    ('在营和已下线店铺', '依据公开经营状态分别计数；计算比例时注明分母与统计日期。'),
+    ('平台和类目', '按电商平台统计店铺数量及主营商品类目。'),
+    ('独立站和境外平台', '独立站及境外平台记录分列，注明可核实的运营主体。'),
+    ('销量', '销量取平台公开展示值，按表中注明的平台和范围理解。'),
+]
 
 _LEGACY_COPY_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (
         "明细含未完整采集的来源，数量与范围详见查询口径；不能据此推断总体。",
-        "明细部分展示按分页范围获取的近期核心样本，具体覆盖条数与统计口径详见「口径与边界」。",
+        "明细选自本次查阅的记录，具体条数和统计范围见“口径与边界”。",
     ),
     ("；不能据此推断总体。", "。"),
     ("不能据此推断总体。", ""),
@@ -88,9 +95,9 @@ _SKILL_META_PATTERNS = (
     (re.compile(r"本\s*Skill\s*绝不", re.I), "本报告不"),
     (re.compile(r"，?如需可联动专项\s*Skill", re.I), "，可按需开展专项核查"),
     (re.compile(r"[，,]?\s*建议\s*--max-pages\s*\d+\s*扩样", re.I), "，建议扩大样本覆盖范围"),
-    (re.compile(r"[，,]?\s*建议(?:扩大[^\n，。；]{0,10}至)?\s*--max-pages\s*\d+", re.I), "，建议扩大分页采样范围"),
+    (re.compile(r"[，,]?\s*建议(?:扩大[^\n，。；]{0,10}至)?\s*--max-pages\s*\d+", re.I), "，建议按需补充核验"),
     (re.compile(r"[（(]--max-pages\s*\d+[）)]", re.I), ""),
-    (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可扩大分页采样范围"),
+    (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可按需补充核验"),
     (re.compile(r"--max-pages(?:\s*\d+)?", re.I), "分页采样范围"),
     (re.compile(r"（(?:招投标市场关键词检索模式|企业主体全维度分析模式)）"), ""),
 )
@@ -229,7 +236,7 @@ def _extract_exec_cards(payload: Mapping[str, Any]) -> List[Dict[str, str]]:
         feat = re.sub(r"^\[[^\]]+\]\s*", "", sanitize_scope_copy(ins.get("feature") or "").strip())
         ev = sanitize_scope_copy(ins.get("evidence") or "").strip()
         interp = sanitize_scope_copy(ins.get("interpretation") or "").strip()
-        body = f"{ev}；{interp}" if (ev and interp and ev not in interp) else (interp or ev)
+        body = f"{ev.rstrip('。；')}；{interp}" if (ev and interp and ev not in interp) else (interp or ev)
         if not body:
             continue
         if any(
@@ -254,7 +261,7 @@ def _extract_exec_cards(payload: Mapping[str, Any]) -> List[Dict[str, str]]:
         ano_c = hyg.get("anomaly_count") or len(hyg.get("anomalies") or [])
         h_body = str(hyg.get("summary_text") or "").strip()
         if not h_body:
-            h_body = f"本次共核查原始记录 {raw_c} 条，清洗可用 {cln_c} 条，去重 {ded_c} 条，标记异常/风险字段 {ano_c} 处，已按统一口径完成数据预处理。"
+            h_body = f"原始记录 {raw_c} 条，其中重复记录 {ded_c} 条。整理后可用 {cln_c} 条，另有 {ano_c} 处需核实。"
         cards.append({"tone": "accent", "tag": "数据核查结论", "title": "数据清洁度与异常处置", "body": h_body})
 
     return cards[:4]
@@ -290,17 +297,17 @@ def _extract_caliber(payload: Mapping[str, Any]) -> Dict[str, Any]:
         ref = DOMAIN_REF_BASIS
 
     attn_points = [
-        "公开性边界：本交付物基于公开可查的权威登记、公示与统计平台数据形成，未公开的线下协议、内部台账及涉密记录不在覆盖范围内，公开渠道亦存在一定更新时滞。",
-        "统计口径分层：全量历史统计/聚合维度与本次分页抽样明细分层呈现，阅读时请按「全量趋势看总体、近期样本看特征」对照使用；如需扩展明细深度，可按需扩大分页采样范围。",
-        "数值与空值口径：比例、金额与持股数值均保留接口原始精度；“-”代表公开渠道未披露该字段，“0”代表经核查确认的真实零值。",
-        "适用场景：报告结论与关联线索服务于商业研判、尽调初筛与合规排查，涉及重大授信、签约或合规事项请结合原件凭证与现场核查进一步确认。",
+        "资料范围：报告采用公开登记、公告和统计资料。未公开的协议及内部台账不在本次查阅范围内，部分公示可能晚于实际变更。",
+        "统计范围：汇总数字按来源公布的范围列示。明细只反映本次查阅的记录，条数可能少于汇总数。",
+        "数字说明：比例和金额保留原披露精度。“-”表示缺少该项数据，“0”表示已知数值为零。",
+        "使用建议：签约或授信前，请核对相关凭证原件及最新变更情况。",
     ]
     return {
         "target": target,
         "data_scope": scope,
         "reference_basis": ref,
         "attention_points": attn_points,
-        "attention_text": " ".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
+        "attention_text": "\n".join(f"{i}. {pt}" for i, pt in enumerate(attn_points, start=1)),
     }
 
 
@@ -531,6 +538,10 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         f'<div class="bv-attn-item"><span class="bv-attn-num">{i:02d}</span><span>{highlight_conclusion_html(pt)}</span></div>'
         for i, pt in enumerate(cal["attention_points"], start=1)
     )
+    attn_block_html = (
+        f'<div class="bv-cal-attn"><div class="bv-cal-k">需要注意的点</div><div class="bv-attn-grid">{attn_cards}</div></div>'
+        if attn_cards else ''
+    )
     cal_html = (
         '<section class="v2-sec" id="v2-caliber">'
         '<div class="bv-sec-head"><div>'
@@ -542,7 +553,7 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
         f'<div class="bv-cal-box"><div class="bv-cal-k">数据范围</div><div class="bv-cal-v">{highlight_conclusion_html(cal["data_scope"])}</div></div>'
         f'<div class="bv-cal-box ref"><div class="bv-cal-k">参考依据</div><div class="bv-cal-v">{highlight_conclusion_html(cal["reference_basis"])}</div></div>'
         '</div>'
-        f'<div class="bv-cal-attn"><div class="bv-cal-k">需要注意的点</div><div class="bv-attn-grid">{attn_cards}</div></div>'
+        f'{attn_block_html}'
         '</div></section>'
     )
 
@@ -590,6 +601,14 @@ def _render_top_v2_blocks(payload: Mapping[str, Any]) -> Tuple[str, str]:
     return exec_html + cal_html + issues_html, bottom_html
 
 
+
+def _apply_flow_safe(_d: str, _payload: Mapping[str, Any]) -> str:
+    try:
+        from report_layout_flow import apply_institutional_html_flow as _af
+        return _af(_d, _payload, fallback_glossary=DOMAIN_GLOSSARY)
+    except Exception:
+        return _d
+
 def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
     """Upgrade domain HTML into a V2 Flagship Dual-Mode HTML (Interactive + A4 Print/PDF)."""
     def _sanitize_html_visible(src: str) -> str:
@@ -599,7 +618,7 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
         return "".join(parts)
     doc = _sanitize_html_visible(raw_html)
     if 'id="v2-exec"' in doc:
-        return doc
+        return _apply_flow_safe(doc, payload)
 
     top_blocks, bottom_blocks = _render_top_v2_blocks(payload)
     quicknav = (
@@ -629,7 +648,7 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
             doc = doc[:idx] + v2_bundle + "\n" + doc[idx:]
         elif "</body>" in doc:
             doc = doc.replace("</body>", v2_bundle + "\n</body>", 1)
-        return doc
+        return _apply_flow_safe(doc, payload)
 
     m_main = re.search(r"<(?:main|div)\s+[^>]*class=[\"'][^\"']*wrap[^\"']*[\"'][^>]*>", doc)
     if m_main:
@@ -652,7 +671,12 @@ def enhance_flagship_html(raw_html: str, payload: Mapping[str, Any]) -> str:
         if "</body>" in doc:
             doc = doc.replace("</body>", wrapped_bot + "\n</body>", 1)
 
-    return doc
+    try:
+        from report_layout_flow import apply_institutional_html_flow as _apply_flow
+        doc = _apply_flow(doc, payload, fallback_glossary=DOMAIN_GLOSSARY)
+    except Exception:
+        pass
+    return _apply_flow_safe(doc, payload)
 
 
 def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
@@ -679,7 +703,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
         "",
         f"- **数据范围**：{highlight_conclusion_markdown(cal['data_scope'])}",
         f"- **参考依据**：{cal['reference_basis']}",
-        f"- **需要注意的点**：{cal['attention_text']}",
+        *([f"- **需要注意的点**：{cal['attention_text']}"] if cal.get("attention_text") and str(cal.get("attention_text")).strip() not in ("", "-", "无", "暂无") else []),
         "",
     ])
 
@@ -705,7 +729,7 @@ def render_domain_brief_md(payload: Mapping[str, Any]) -> str:
     lines.extend([
         "",
         "---",
-        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 交互看板、`.pdf` 与 `.xlsx`/`.docx`/`.pptx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
+        f"注：完整交互式筛选看板、矢量图表与可编辑 Office 台账请查看同目录 `.html` 交互看板、`.pdf`、`.xlsx` 与 `.docx` 文件（生成日期：{str(ds.get('generated_at') or '')[:10] or '-'}）。",
     ])
     return "\n".join(lines).rstrip() + "\n"
 
@@ -720,13 +744,19 @@ def cockpit_html_to_pdf(html_str: str, pdf_path: pathlib.Path) -> pathlib.Path:
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            try:
-                browser = p.chromium.launch(channel="chrome", headless=True)
-            except Exception:
+            browser = None
+            for _lkw in ({"headless": True}, {"channel": "chrome", "headless": True}, {"channel": "msedge", "headless": True}):
+                try:
+                    browser = p.chromium.launch(**_lkw)
+                    break
+                except Exception:
+                    continue
+            if browser is None:
                 browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1240, "height": 900})
             page.goto(f"file://{tmp_path.resolve()}", wait_until="load")
             page.wait_for_timeout(450)
+            page.evaluate("document.querySelectorAll('details.v2-appendix-details').forEach(function(d){ d.open = true; })")
             page.pdf(
                 path=str(pdf_path),
                 format="A4",

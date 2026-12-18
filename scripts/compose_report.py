@@ -34,7 +34,8 @@ def html_to_pdf(h, p): return None
 
 
 
-from common import REPORT_BANNER, REPORT_TYPE, json_dumps, load_json_file, print_json
+from common import billing_unconfirmed
+from common import REPORT_BANNER, REPORT_TYPE, call_tool_once, json_dumps, load_json_file, paid_call_scope, print_json
 import mcp_client
 from estore_conclusions import synthesize_estore_conclusions
 def prepare_draft(payload): return payload
@@ -88,7 +89,7 @@ def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> Lis
     build_estore_workbook(payload, xlsx_path)
     write_estore_board_html(payload, html_path)
     deliverables = [
-        {"kind": "xlsx", "title": "网店渠道矩阵与核验台账（4-Sheet Excel）", "path": str(xlsx_path)},
+        {"kind": "xlsx", "title": "网店渠道矩阵与核验台账（Excel）", "path": str(xlsx_path)},
         {"kind": "board_html", "title": "网店渠道生态与运营看板（HTML）", "path": str(html_path)},
     ]
     payload["deliverables"] = deliverables
@@ -191,7 +192,10 @@ def _int(value: Any) -> Optional[int]:
 
 def _safe_call(tool: str, arguments: Dict[str, Any]) -> Any:
     try:
-        result = mcp_client.call_tool(tool, arguments)
+        result = call_tool_once(mcp_client.call_tool, tool, arguments)
+        pending = billing_unconfirmed(result)
+        if pending:
+            return pending
         if _is_api_error(result):
             return {"_error": "API错误"}
         return result
@@ -426,6 +430,43 @@ def _platform_rows_from_list(platform_list: Sequence[str]) -> List[Dict[str, Any
     return out
 
 
+def _infer_store_platform(url: str, icon_link: str = "", shop_name: str = "") -> str:
+    from estore_content_review import _platform_from_url
+    inferred = _platform_from_url(url)
+    icon_low = str(icon_link or "").lower()
+    if inferred == "淘宝" and ("/tmall/" in icon_low or "tmall" in icon_low):
+        return "天猫"
+    if inferred == "待核实":
+        if "tmall" in icon_low:
+            return "天猫"
+        if "jd" in icon_low:
+            return "京东"
+    return inferred
+
+
+def _calc_tenure_years(open_date: str, ref_date: Optional[dt.date] = None) -> Optional[float]:
+    s = str(open_date or "").strip()[:10]
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})$", s)
+    if not m:
+        return None
+    try:
+        d = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+    today = ref_date or dt.date.today()
+    days = (today - d).days
+    if days < 0:
+        return 0.0
+    return round(days / 365.25, 1)
+
+
+def _channel_region(platform: str) -> str:
+    p = str(platform or "")
+    if p.startswith("亚马逊") or p in ("速卖通", "中国制造网国际站", "TradeKey", "eBay", "Shopee", "Lazada", "TikTok Shop", "Temu", "SHEIN", "沃尔玛"):
+        return "跨境/海外"
+    return "国内渠道"
+
+
 def _parse_store_rows(
     store: Any,
     query_enterprise: str = "",
@@ -433,6 +474,9 @@ def _parse_store_rows(
     entity_group: str = "母公司本级",
     relation_override: str = "",
 ) -> List[Dict[str, Any]]:
+    from estore_content_review import _amount_text, _ratio_text, _score_text
+    from estore_hygiene import clean_category_list
+
     st = store if isinstance(store, dict) else {}
     store_rows: List[Dict[str, Any]] = []
     eshop_list = st.get("eshopList") if isinstance(st, dict) else None
@@ -453,21 +497,54 @@ def _parse_store_rows(
             relation = "关联企业与查询主体同名（不等同自营证明）"
         else:
             relation = "异名主体关联记录（需核验股权或授权关系）"
-        store_rows.append({
+        url_str = _text(item.get("eshopUrl")) or "-"
+        icon_str = _text(item.get("eshopIconLink"))
+        shop_nm = _text(item.get("eshopName")) or "-"
+        plat = _infer_store_platform(url_str, icon_str, shop_nm)
+        open_t = _text(item.get("eshopFoundTime")) or "-"
+        tenure_y = _calc_tenure_years(open_t)
+        is_exp = item.get("isExpired")
+        status_str = ("已下线" if bool(is_exp) else "在营") if is_exp is not None else "-"
+        prods_clean, _ = clean_category_list(item.get("eshopProducts") or [])
+        raw_score = _text(bs.get("eshopComprehensiveScore"))
+        raw_fav = _text(bs.get("favorableRate"))
+        raw_sale = _text(bs.get("totalSaleAmount"))
+        raw_mov = _text(bs.get("movableSalesRate"))
+        rates = bs.get("eshopRates") if isinstance(bs.get("eshopRates"), dict) else {}
+        dsr_bits: List[str] = []
+        for rk, rlbl in (("userEvaluation", "用户"), ("distributionEvaluation", "物流"), ("postSalesEvaluation", "售后")):
+            rv = rates.get(rk)
+            if isinstance(rv, dict):
+                ov = rv.get("originValue") or (_ratio_text(rv.get("rate")) if rv.get("rate") is not None else "")
+                if ov:
+                    dsr_bits.append(f"{rlbl}{ov}")
+        row_obj: Dict[str, Any] = {
             "所属主体": entity_group,
-            "店铺名称": _text(item.get("eshopName")) or "-",
+            "店铺名称": shop_nm,
             "所属企业": owner,
             "关联性质": relation,
-            "链接": _text(item.get("eshopUrl")) or "-",
-            "开店时间": _text(item.get("eshopFoundTime")) or "-",
-            "状态": ("已下线" if item.get("isExpired") else "在营") if item.get("isExpired") is not None else "-",
-            "销售额": _text(bs.get("totalSaleAmount")) or "-",
-            "销量": _text(bs.get("totalSaleQty")) or "-",
-            "粉丝数": _text(bs.get("fans")) or "-",
-            "好评率": _text(bs.get("favorableRate")) or "-",
-            "综合评分": _text(bs.get("eshopComprehensiveScore")) or "-",
-            "在售商品数": _text(bs.get("eshopProductCount")) or "-",
-        })
+            "链接": url_str,
+            "平台（链接推断）": plat,
+            "渠道区域": _channel_region(plat),
+            "开店时间": open_t,
+            "开店年限": f"{tenure_y:.1f}年" if tenure_y is not None else "-",
+            "开店年限数值": tenure_y,
+            "状态": status_str,
+            "是否下线": bool(is_exp) if is_exp is not None else None,
+            "主营类目": "、".join(prods_clean[:6]) if prods_clean else "-",
+            "销售额": _amount_text(raw_sale) if raw_sale else "-",
+            "销售额原始值": raw_sale or "-",
+            "销量": _amount_text(_text(bs.get("totalSaleQty"))) if bs.get("totalSaleQty") is not None else "-",
+            "粉丝数": _text(bs.get("fans")) if bs.get("fans") is not None else "-",
+            "好评率": _ratio_text(raw_fav) if raw_fav else "-",
+            "动销率": _ratio_text(raw_mov) if raw_mov else "-",
+            "综合评分": _score_text(raw_score) if raw_score else "-",
+            "在售商品数": _text(bs.get("eshopProductCount")) if bs.get("eshopProductCount") is not None else "-",
+            "DSR评分": " / ".join(dsr_bits) if dsr_bits else "-",
+        }
+        if raw_score:
+            row_obj["综合评分原始值"] = raw_score
+        store_rows.append(row_obj)
     return store_rows
 
 
@@ -490,19 +567,33 @@ def build_core_analysis(profile: Any, product: Any, store: Any, query_enterprise
     st = store if isinstance(store, dict) else {}
 
     # 网店概况 KV — 真实字段：domesticEshopCount / domesticEshopProductCount /
-    # domesticEshopPlatformList / domesticEshopBrandList / domesticEshopProductList。
+    # domesticEshopPlatformList / domesticEshopBrandList / domesticEshopProductList /
+    # foreignEshopCount / foreignEshopProductCount / foreignEshopPlatformList / foreignEshopBrandList。
     profile_kv: Dict[str, Any] = {}
     if p.get("domesticEshopCount") is not None:
         profile_kv["国内网店数"] = _text(p.get("domesticEshopCount"))
     if p.get("domesticEshopProductCount") is not None:
         profile_kv["国内网店商品数"] = _text(p.get("domesticEshopProductCount"))
+    ovs_cnt = p.get("foreignEshopCount") if p.get("foreignEshopCount") is not None else p.get("overseasEshopCount")
+    if ovs_cnt is not None:
+        profile_kv["海外网店数"] = _text(ovs_cnt)
+    ovs_prod = p.get("foreignEshopProductCount") if p.get("foreignEshopProductCount") is not None else p.get("overseasEshopProductCount")
+    if ovs_prod is not None:
+        profile_kv["海外网店商品数"] = _text(ovs_prod)
     plat_list = p.get("domesticEshopPlatformList")
     if isinstance(plat_list, list) and plat_list:
         profile_kv["覆盖平台"] = "、".join(str(x) for x in plat_list if x)
         profile_kv["覆盖平台数"] = str(len(plat_list))
+    fplat_list = p.get("foreignEshopPlatformList") or p.get("overseasEshopPlatformList")
+    if isinstance(fplat_list, list) and fplat_list:
+        profile_kv["海外覆盖平台"] = "、".join(str(x) for x in fplat_list if x)
+        profile_kv["海外覆盖平台数"] = str(len(fplat_list))
     brand_list = p.get("domesticEshopBrandList")
     if isinstance(brand_list, list) and brand_list:
         profile_kv["运营品牌"] = "、".join(str(x) for x in brand_list if x)
+    fbrand_list = p.get("foreignEshopBrandList") or p.get("overseasEshopBrandList")
+    if isinstance(fbrand_list, list) and fbrand_list:
+        profile_kv["海外运营品牌"] = "、".join(str(x) for x in fbrand_list if x)
     prod_cat_list = p.get("domesticEshopProductList")
     if isinstance(prod_cat_list, list) and prod_cat_list:
         profile_kv["商品类目数"] = str(len(prod_cat_list))
@@ -663,9 +754,9 @@ def build_metrics(profile: Any, product: Any, store: Any) -> List[Dict[str, Any]
     prod = product if isinstance(product, dict) and "_error" not in product else {}
     st = store if isinstance(store, dict) and "_error" not in store else {}
 
-    # 真实字段：domesticEshopCount / domesticEshopProductCount / domesticEshopPlatformList / overseasEshop*。
+    # 真实字段：domesticEshopCount / domesticEshopProductCount / domesticEshopPlatformList / foreignEshop*。
     dom_n = _int(p.get("domesticEshopCount"))
-    ovs_n = _int(p.get("overseasEshopCount"))
+    ovs_n = _int(p.get("foreignEshopCount") if p.get("foreignEshopCount") is not None else p.get("overseasEshopCount"))
     store_n: Optional[int] = None
     if dom_n is not None or ovs_n is not None:
         store_n = (dom_n or 0) + (ovs_n or 0)
@@ -674,15 +765,20 @@ def build_metrics(profile: Any, product: Any, store: Any) -> List[Dict[str, Any]
         metrics.append({"label": "网店总数", "value": str(store_n), "hint": "国内外网店总量"})
     if dom_n is not None:
         if dom_n and ovs_n:
-            metrics.append({"label": "国内网店数", "value": str(dom_n), "hint": "国内网店数量", "delta": f"国内占比 {dom_n / (dom_n + ovs_n) * 100:.0f}%"})
+            metrics.append({"label": "国内网店数", "value": str(dom_n), "hint": "国内网店数量", "delta": f"国内占比约 {dom_n / (dom_n + ovs_n) * 100:.1f}%"})
         else:
             metrics.append({"label": "国内网店数", "value": str(dom_n) if dom_n is not None else "-", "hint": "国内网店数量"})
     if ovs_n is not None:
-        metrics.append({"label": "海外网店数", "value": str(ovs_n), "hint": "海外网店数量"})
+        if dom_n and ovs_n:
+            metrics.append({"label": "海外网店数", "value": str(ovs_n), "hint": "海外跨境网店数量", "delta": f"海外占比约 {ovs_n / (dom_n + ovs_n) * 100:.1f}%"})
+        else:
+            metrics.append({"label": "海外网店数", "value": str(ovs_n), "hint": "海外跨境网店数量"})
     # 平台覆盖
-    platforms = p.get("domesticEshopPlatformList") or p.get("overseasEshopPlatformList")
-    if isinstance(platforms, list) and platforms:
-        metrics.append({"label": "覆盖平台", "value": str(len(platforms)) + " 个", "hint": "覆盖电商平台数"})
+    dom_plats = p.get("domesticEshopPlatformList") or []
+    for_plats = p.get("foreignEshopPlatformList") or p.get("overseasEshopPlatformList") or []
+    platforms = list(dict.fromkeys([*(dom_plats if isinstance(dom_plats, list) else []), *(for_plats if isinstance(for_plats, list) else [])]))
+    if platforms:
+        metrics.append({"label": "覆盖平台", "value": str(len(platforms)) + " 个", "hint": "覆盖国内外电商平台数"})
     # 产品数：profile.domesticEshopProductCount 或 product.ecShopItemCount。
     profile_product_n = _int(p.get("domesticEshopProductCount"))
     prod_n = profile_product_n if profile_product_n is not None else _int(prod.get("ecShopItemCount"))
@@ -778,7 +874,7 @@ def build_dry_run_payload(
     )
     report.setdefault("data_source", {})["data_hygiene"] = summarize_hygiene([st_aud])
     report["data_source"]["enabled_modules"] = {
-        "extended_enabled": bool(include_extended),
+        "extended_enabled": bool(include_extended and (core.get("cumulative_sales_ext") or core.get("indep_site_ext"))),
         "deep_probe_enabled": bool(deep_probe),
         "include_subsidiaries": bool(include_subsidiaries),
     }
@@ -844,6 +940,7 @@ def _assemble(subject: Mapping[str, Any], core: Mapping[str, Any], metrics: Sequ
     return apply_content_review(report)
 
 
+@paid_call_scope
 def build_payload(
     raw: str,
     keyword_type: str,
@@ -873,6 +970,7 @@ def build_payload(
 
     cum_raw = None
     indep_raw = None
+    unavailable_ext: List[str] = []
     if include_extended:
         avail = _available_tool_names()
         if T_CUMULATIVE_SALES in avail:
@@ -880,11 +978,15 @@ def build_payload(
             if isinstance(cum_raw, dict) and not _is_api_error(cum_raw):
                 cum_raw, cm_aud = clean_estore_payload(cum_raw, dataset="累计销量扩展", key_fields=("platform", "statsMonth", "period"))
                 hygiene_audits.append(cm_aud)
+            else:
+                unavailable_ext.append("电商累计销量趋势")
         if T_INDEP_SITE in avail:
             indep_raw = _safe_call(T_INDEP_SITE, {"matchKeyword": enterprise})
             if isinstance(indep_raw, dict) and not _is_api_error(indep_raw):
                 indep_raw, in_aud = clean_estore_payload(indep_raw, dataset="独立站明细", key_fields=("siteName", "url", "domain"))
                 hygiene_audits.append(in_aud)
+            else:
+                unavailable_ext.append("独立站网店详情")
 
     subject = build_subject(raw, resolved, keyword_type)
     core = build_core_analysis(profile, product, store, enterprise)
@@ -1080,8 +1182,15 @@ def build_payload(
         extended_enabled=bool(include_extended),
     )
     report.setdefault("data_source", {})["data_hygiene"] = summarize_hygiene(hygiene_audits)
+    if unavailable_ext:
+        report["data_source"]["unavailable_extended_endpoints"] = unavailable_ext
+        cal = report.get("caliber")
+        if isinstance(cal, dict):
+            note = f"扩展维度披露说明：{'、'.join(unavailable_ext)}当前在公开数据源中暂无该主体可用披露，报告已自动略去空白扩展模块，仅呈现已核实的有效渠道维度。"
+            if note not in str(cal.get("limit") or ""):
+                cal["limit"] = (str(cal.get("limit") or "").rstrip("；。") + "；" + note).lstrip("；")
     report["data_source"]["enabled_modules"] = {
-        "extended_enabled": bool(include_extended),
+        "extended_enabled": bool(include_extended and (core.get("cumulative_sales_ext") or core.get("indep_site_ext"))),
         "deep_probe_enabled": bool(deep_probe),
         "include_subsidiaries": bool(include_subsidiaries or sub_agg.get("triggered")),
     }

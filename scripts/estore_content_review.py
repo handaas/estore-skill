@@ -31,8 +31,13 @@ _PLATFORM_ALIASES = {
     "当当": "当当", "dangdang": "当当",
     "国美": "国美", "gome": "国美",
     "亚马逊": "亚马逊", "amazon": "亚马逊",
+    "速卖通": "速卖通", "aliexpress": "速卖通",
+    "中国制造网国际站": "中国制造网国际站", "made-in-china": "中国制造网国际站",
+    "中国制造网": "中国制造网", "cn.made-in-china": "中国制造网",
+    "tradekey": "TradeKey", "TradeKey": "TradeKey",
     "ebay": "eBay", "shopee": "Shopee", "lazada": "Lazada",
-    "tiktok shop": "TikTok Shop",
+    "tiktok shop": "TikTok Shop", "temu": "Temu", "shein": "SHEIN",
+    "walmart": "沃尔玛", "沃尔玛": "沃尔玛",
 }
 # Not an e-commerce platform: a store format or traffic channel.
 _NON_PLATFORM = {
@@ -52,6 +57,20 @@ _HOST_PLATFORM = [
     (("vip.com",), "唯品会"),
     (("gome.com.cn",), "国美"),
     (("xiaohongshu.com", "xhslink.com"), "小红书"),
+    (("amazon.com.mx",), "亚马逊(墨西哥)"),
+    (("amazon.ca",), "亚马逊(加拿大)"),
+    (("amazon.com.br",), "亚马逊(巴西)"),
+    (("amazon.co.uk",), "亚马逊(英国)"),
+    (("amazon.de",), "亚马逊(德国)"),
+    (("amazon.co.jp",), "亚马逊(日本)"),
+    (("amazon.fr",), "亚马逊(法国)"),
+    (("amazon.com",), "亚马逊(美国)"),
+    (("aliexpress.com",), "速卖通"),
+    (("made-in-china.com",), "中国制造网"),
+    (("tradekey.com",), "TradeKey"),
+    (("ebay.com",), "eBay"),
+    (("shopee.com", "shopee.sg", "shopee.vn"), "Shopee"),
+    (("walmart.com",), "沃尔玛"),
 ]
 
 
@@ -320,8 +339,8 @@ def _fix_store_rows(core: Dict[str, Any]) -> List[Dict[str, Any]]:
         for section in sections:
             if isinstance(section, dict) and section.get("key") == "store_table":
                 section["columns"] = [
-                    ("店铺名称", "店铺名称"), ("所属企业", "所属企业"), ("关联性质", "关联性质"),
-                    ("链接", "链接"), ("平台（链接推断）", "平台（链接推断）"), ("开店时间", "开店时间"),
+                    ("所属主体", "所属主体"), ("店铺名称", "店铺名称"), ("所属企业", "所属企业"), ("关联性质", "关联性质"),
+                    ("链接", "链接"), ("平台（链接推断）", "平台（链接推断）"), ("开店时间", "开店时间"), ("开店年限", "开店年限"),
                     ("状态", "状态"), ("销售额", "销售额"), ("粉丝数", "粉丝数"),
                     ("好评率", "好评率"), ("综合评分", "综合评分"),
                 ]

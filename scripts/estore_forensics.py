@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L3 domain-internal + L4 cross-MCP deep forensic analysis for estore-skill."""
+"""Deep forensic analysis for estore-skill: store lifecycle (active vs expired), channel mix, ownership & trademark moat."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional
@@ -21,12 +21,13 @@ def analyze_estore_forensics(
     subj_norm = _norm(subject)
     stores = [s for s in (model.get("stores") or []) if isinstance(s, Mapping)]
     platforms = [p for p in (model.get("platforms") or []) if isinstance(p, Mapping)]
+    lifecycle = model.get("lifecycle") if isinstance(model.get("lifecycle"), Mapping) else {}
 
     sub_agg = model.get("subsidiary_aggregation") if isinstance(model.get("subsidiary_aggregation"), Mapping) else {}
     parent_stores = [s for s in stores if str(s.get("entity_group") or "母公司本级") == "母公司本级"]
     sub_stores = [s for s in stores if str(s.get("entity_group") or "母公司本级") != "母公司本级"]
 
-    # Subsidiary auto-aggregation highlight (parent vs core operating subsidiaries)
+    # 1. Subsidiary auto-aggregation highlight (parent vs core operating subsidiaries)
     if sub_agg.get("triggered"):
         subs_list = [x for x in (sub_agg.get("subsidiaries") or []) if isinstance(x, Mapping)]
         sub_desc = "；".join(
@@ -41,10 +42,54 @@ def analyze_estore_forensics(
             "action": "母公司本级与核心运营主体网店已按「所属主体」独立分列，商业分析请结合实际股权/并表口径单独引用，避免未去重直接加总。",
         })
 
-    # Self-operated vs associated-entity separation (evaluated on parent stores to avoid false alarms on tagged subsidiary rows)
+    # 2. Store Lifecycle & Tenure Audit (explicitly separating Active vs Expired/Closed via isExpired)
+    active_cnt = int(lifecycle.get("active_count") or 0)
+    expired_cnt = int(lifecycle.get("expired_count") or 0)
+    avg_tenure = lifecycle.get("avg_tenure_years")
+    earliest_open = str(lifecycle.get("earliest_open_date") or "-")
+    longest_shop = str(lifecycle.get("longest_store_name") or "-")
+    max_tenure = lifecycle.get("max_tenure_years")
+    if stores:
+        if expired_cnt > 0:
+            exp_ratio = round(expired_cnt / len(stores) * 100.0, 1)
+            exp_names = [str(s.get("shop_name") or "-") for s in stores if s.get("is_expired") is True][:4]
+            exp_years = sorted({str(s.get("open_time") or "")[:4] for s in stores if s.get("is_expired") is True and len(str(s.get("open_time") or "")) >= 4})
+            yr_hint = f"，开店年份集中于 {'/'.join(exp_years)} 年" if exp_years else ""
+            findings.append({
+                "layer": "店铺生命周期审计",
+                "title": f"检出在营 {active_cnt} 家 / 已下线 {expired_cnt} 家（闭店率约 {exp_ratio}%）",
+                "risk_level": "中关注" if exp_ratio >= 30.0 else "提示参考",
+                "evidence": f"当前列示 {len(stores)} 家网店中，在营 {active_cnt} 家、已下线 {expired_cnt} 家（示例：{'、'.join(exp_names)}{yr_hint}）；最早开店 {earliest_open}" + (f"（平均店龄 {avg_tenure} 年）" if avg_tenure is not None else "") + "。",
+                "action": "排查已下线店铺系多品牌/细分频道战略收缩整合，还是平台考核清退；评估营收能力时仅统计在营主力店铺。",
+            })
+        elif active_cnt > 0:
+            tenure_bit = f"平均店龄 {avg_tenure} 年、最长运营店铺「{longest_shop}」（约 {max_tenure} 年）" if (avg_tenure is not None and max_tenure is not None) else f"最早开店 {earliest_open}"
+            findings.append({
+                "layer": "店铺生命周期审计",
+                "title": f"当前列示 {active_cnt} 家网店全部处于在营状态（闭店率 0%）",
+                "risk_level": "核心发现",
+                "evidence": f"已核验 {len(stores)} 家关联网店（含在营 {active_cnt} 家、已下线 0 家），{tenure_bit}；主力旗舰矩阵存续稳定性良好。",
+                "action": "持续跟踪长龄旗舰店粉丝沉淀与动销率走势，结合季度大促节奏监测主营平台流量份额变化。",
+            })
+
+    # 3. Domestic vs Cross-Border Channel Mix
+    dom_n = lifecycle.get("domestic_store_count")
+    for_n = lifecycle.get("foreign_store_count")
+    for_share = lifecycle.get("foreign_share_pct")
+    if dom_n is not None and for_n is not None and for_n > 0:
+        for_plats = str(lifecycle.get("foreign_platforms") or "-")
+        dom_plats = str(lifecycle.get("domestic_platforms") or "-")
+        findings.append({
+            "layer": "国内外渠道结构",
+            "title": f"具备海内外双渠道布局：国内 {dom_n} 店 / 海外 {for_n} 店（海外占比约 {for_share}%）",
+            "risk_level": "核心发现",
+            "evidence": f"国内覆盖 {dom_plats}（商品 {lifecycle.get('domestic_product_count') or '-'} 件），海外覆盖 {for_plats}（商品 {lifecycle.get('foreign_product_count') or '-'} 件）。",
+            "action": "结合目标海外市场商标确权、当地合规认证与物流履约网络，评估跨境收入抗单一区域政策波动的韧性。",
+        })
+
+    # 4. Self-operated vs associated-entity separation (evaluated on parent stores)
     self_cnt = 0
     other_owners: List[str] = []
-    closed_cnt = 0
     for s in stores:
         own = str(s.get("owner") or "").strip()
         onorm = _norm(own)
@@ -53,8 +98,6 @@ def analyze_estore_forensics(
             self_cnt += 1
         elif eg == "母公司本级" and own and own != "-":
             other_owners.append(own)
-        if any(k in str(s.get("status") or "") for k in ("下线", "关", "停", "注")):
-            closed_cnt += 1
 
     if parent_stores:
         non_self = len(parent_stores) - self_cnt
@@ -64,33 +107,26 @@ def analyze_estore_forensics(
                 "title": "母公司关联网店中存在异名所属企业（需区分自营与经销）",
                 "risk_level": "中关注" if non_self / len(parent_stores) >= 0.5 else "提示参考",
                 "evidence": f"母公司本级 {len(parent_stores)} 家关联网店中，直属目标企业主体 {self_cnt} 家，其余 {non_self} 家登记在其他主体名下（示例：{'、'.join(list(dict.fromkeys(other_owners))[:3]) or '-'}）。",
-                "action": "注意区分，不宜直接将非直属主体店铺销售额直接并入目标公司电商自营营收，应结合股权/授权关系剥离经销与代运营渠道。",
+                "action": "注意区分，不宜直接将非直属主体店铺销售额并入目标公司电商自营营收，应结合股权/授权关系剥离经销与代运营渠道。",
             })
-    if stores and closed_cnt > 0:
-        findings.append({
-            "layer": "店铺生命周期",
-            "title": "检出已下线/关停网店记录",
-            "risk_level": "中关注" if closed_cnt / len(stores) >= 0.4 else "提示参考",
-            "evidence": f"当前列示 {len(stores)} 家店铺中有 {closed_cnt} 家状态为已下线/关停（占比约 {closed_cnt / len(stores) * 100:.0f}%）。",
-            "action": "排查关店原因系品牌渠道整合升级还是平台违规清退/运营收缩。",
-        })
 
-    # Platform concentration
-    if len(platforms) >= 2:
-        tot_p = sum(float(p.get("count") or 0) for p in platforms)
+    # 5. Platform concentration (actual store distribution)
+    plat_actual = [p for p in (lifecycle.get("platform_actual_counts") or []) if isinstance(p, Mapping)]
+    if len(plat_actual) >= 2:
+        tot_p = sum(int(p.get("total") or 0) for p in plat_actual)
         if tot_p > 0:
-            top_p = max(platforms, key=lambda x: float(x.get("count") or 0))
-            share = float(top_p.get("count") or 0) / tot_p * 100.0
-            if share >= 70.0:
+            top_p = max(plat_actual, key=lambda x: int(x.get("total") or 0))
+            share = int(top_p.get("total") or 0) / tot_p * 100.0
+            if share >= 65.0:
                 findings.append({
-                    "layer": "渠道集中度",
-                    "title": "单一电商平台流量依赖度偏高",
+                    "layer": "渠道平台集中度",
+                    "title": f"实采店铺向单一平台「{top_p.get('platform', '-')}」集中（占比约 {share:.1f}%）",
                     "risk_level": "提示参考",
-                    "evidence": f"已披露 {len(platforms)} 个平台中，「{top_p.get('platform', '-')}」占比约 {share:.0f}%。",
-                    "action": "评估单一平台佣金/投流政策变化对线上转化成本的敏感性。",
+                    "evidence": f"实采 {tot_p} 家店铺分布于 {len(plat_actual)} 个平台，其中「{top_p.get('platform', '-')}」占 {top_p.get('total', 0)} 家（在营 {top_p.get('active', 0)} 家、下线 {top_p.get('expired', 0)} 家）。",
+                    "action": "关注主导平台佣金、流量分发与考核政策变化对转化成本的敏感性，适度均衡多平台布局。",
                 })
 
-    # Extended indep site / cumulative sales (only when extended_enabled)
+    # 6. Extended indep site (only when extended_enabled and populated)
     if extended_enabled:
         indep = [x for x in (model.get("indep_sites") or []) if isinstance(x, Mapping)]
         if indep:
@@ -99,10 +135,10 @@ def analyze_estore_forensics(
                 "title": "识别跨境/品牌独立站 DTC 触点",
                 "risk_level": "提示参考",
                 "evidence": f"扩展核查识别独立站记录 {len(indep)} 条，具备直面海外或私域消费者触达能力。",
-                "action": "结合海关出口与海外商标布局核验独立站合规及履约体系。",
+                "action": "结合海外商标布局与目标市场合规要求核验独立站履约及数据安全体系。",
             })
 
-    # Affiliate ownership & trademark backing (ONLY when deep_probe_enabled)
+    # 7. Affiliate ownership & trademark backing (ONLY when deep_probe_enabled)
     cross_rows: List[Dict[str, Any]] = []
     sub_ecs: List[Dict[str, Any]] = []
     if deep_probe_enabled and isinstance(cross_probe, Mapping) and cross_probe.get("probed"):
@@ -110,18 +146,24 @@ def analyze_estore_forensics(
         aff_norms = {_norm(a) for a in affs if _norm(a)}
         matched_aff = [o for o in set(other_owners) if any(_norm(o) in an or an in _norm(o) for an in aff_norms)]
         ext_third_party = [o for o in set(other_owners) if o not in matched_aff]
+        inv_tot = int(cross_probe.get("invest_total") or cross_probe.get("invest_count") or 0)
+        br_tot = int(cross_probe.get("branch_total") or cross_probe.get("branch_count") or 0)
         cross_rows.append({
-            "核验维度": "异名店铺主体与持股子公司/分支穿透对照",
-            "来源MCP": "工商与网店商标专项数据",
-            "核查结果": f"穿透子公司/分支 {len(affs)} 家；异名店铺所属主体中命中集团关联方 {len(matched_aff)} 家、外部/未穿透主体 {len(ext_third_party)} 家",
+            "核验维度": "异名店铺、参股企业及分支机构对照",
+            "数据来源": "工商对外投资与分支机构登记",
+            "核查结果": f"已核查对外投资企业 {inv_tot} 家、分支机构 {br_tot} 家（共识别关联主体 {len(affs)} 家）；母体异名店铺命中集团关联方 {len(matched_aff)} 家、外部或待核查主体 {len(ext_third_party)} 家",
             "关注级别": "中关注" if ext_third_party else "提示参考",
         })
         tm_cnt = int(cross_probe.get("tm_count") or 0)
         tm_val = int(cross_probe.get("tm_valid") or 0)
+        tm_cls = int(cross_probe.get("tm_class_count") or 0)
+        tm_yr = int(cross_probe.get("tm_this_year") or 0)
+        cls_txt = f"，覆盖 {tm_cls}/45 国际分类" if tm_cls > 0 else ""
+        yr_txt = f"，年内新增申请 {tm_yr} 件" if tm_yr > 0 else ""
         cross_rows.append({
             "核验维度": "线上旗舰店与商标品牌底座对齐",
-            "来源MCP": "工商与网店商标专项数据",
-            "核查结果": f"主体商标总量 {tm_cnt} 件（当前有效 {tm_val} 件），对照母公司关联网店 {len(parent_stores)} 家" + (f"、运营主体补采 {len(sub_stores)} 家" if sub_stores else ""),
+            "数据来源": "国家商标公开登记概况",
+            "核查结果": f"主体商标总量 {tm_cnt:,} 件（当前有效 {tm_val:,} 件{cls_txt}{yr_txt}），对照母公司关联网店 {len(parent_stores)} 家" + (f"、运营主体补采 {len(sub_stores)} 家" if sub_stores else ""),
             "关注级别": "中关注" if (stores and tm_val == 0) else "提示参考",
         })
         if matched_aff or ext_third_party:
@@ -129,7 +171,7 @@ def analyze_estore_forensics(
                 "layer": "关联主体权属穿透",
                 "title": "关联网店异名主体股权穿透核验",
                 "risk_level": "中关注" if ext_third_party else "提示参考",
-                "evidence": f"穿透对外投资与分支机构共 {len(affs)} 家，确认 {len(matched_aff)} 家为集团关联方运营主体，{len(ext_third_party)} 家属外部经销或未穿透主体。",
+                "evidence": f"已核查对外投资企业与分支机构共 {len(affs)} 家，确认 {len(matched_aff)} 家为集团关联方运营主体，{len(ext_third_party)} 家属外部经销或未穿透主体。",
                 "action": "尽调/营收评估时仅将集团并表关联方店铺纳入内口径，外部主体店铺列作授权渠道线索。",
             })
         sub_ecs = [dict(x) for x in (cross_probe.get("subsidiary_ec_profiles") or []) if isinstance(x, Mapping)]
@@ -143,7 +185,7 @@ def analyze_estore_forensics(
             rel_txt = str(top_sub.get("relation") or "集团关联运营主体（独立口径）")
             cross_rows.append({
                 "核验维度": "控股/同品牌运营主体电商补采（独立口径）",
-                "来源MCP": "工商与网店商标专项数据",
+                "数据来源": "电商产品画像与店铺明细",
                 "核查结果": "；".join(
                     f"{x['subsidiary']}（{x.get('relation', '独立口径')}；店铺 {x.get('shop_count', '-')} 家、商品 {x.get('item_count', '-')} 件、评分 {x['avg_rate']}、最早开店 {x['earliest_open']}、覆盖 {x['category_count']} 类：{x['categories'] or '-'}）"
                     for x in sub_ecs[:3]
@@ -175,11 +217,23 @@ def analyze_estore_forensics(
         "other_owner_count": max(0, len(parent_stores) - self_cnt),
         "parent_store_count": len(parent_stores),
         "subsidiary_store_count": len(sub_stores),
+        "active_store_count": active_cnt,
+        "expired_store_count": expired_cnt,
         "findings": findings,
         "cross_verifications": cross_rows,
         "subsidiary_ec_profiles": sub_ecs,
+        "trademark_summary": {
+            "tm_count": int(cross_probe.get("tm_count") or 0),
+            "tm_valid": int(cross_probe.get("tm_valid") or 0),
+            "tm_invalid": int(cross_probe.get("tm_invalid") or 0),
+            "tm_this_year": int(cross_probe.get("tm_this_year") or 0),
+            "tm_class_count": int(cross_probe.get("tm_class_count") or 0),
+            "tm_missing_classes": list(cross_probe.get("tm_missing_classes") or []),
+            "tm_status_stat": dict(cross_probe.get("tm_status_stat") or {}),
+        } if (deep_probe_enabled and isinstance(cross_probe, Mapping) and cross_probe.get("tm_probed")) else {},
         "summary_kpis": [
             {"label": "母公司/运营主体店铺", "value": f"{len(parent_stores)}/{len(sub_stores)} 家", "hint": "母公司本级与核心运营主体独立分列"},
-            {"label": "深度研判信号", "value": f"{len(findings)} 项", "hint": "归属剥离、生命周期" + ("及子公司主体穿透" if deep_probe_enabled else "")},
+            {"label": "在营/已下线店铺", "value": f"{active_cnt}/{expired_cnt} 家", "hint": "按店铺存续状态精准区分在营与已下线店铺"},
+            {"label": "店铺相关发现", "value": f"{len(findings)} 项", "hint": "店铺营业状态及经营主体" + ("，以及商标和子公司关联" if deep_probe_enabled else "")},
         ],
     }

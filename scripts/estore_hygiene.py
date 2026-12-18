@@ -27,12 +27,33 @@ def _to_float(val: Any) -> float | None:
         return None
 
 
+def clean_category_list(raw_list: Sequence[Any]) -> Tuple[List[str], int]:
+    """Normalize noisy category labels (strip quotes, trailing '>', deduplicate)."""
+    cleaned: List[str] = []
+    seen: set[str] = set()
+    removed = 0
+    for item in raw_list or []:
+        s = str(item or "").strip().strip('"').strip("'").strip("“”")
+        s = re.sub(r"\s*>\s*$", "", s).strip()
+        s = re.sub(r"\s+", " ", s)
+        if not s or s.lower() in _SENTINELS or s in (",", "，", "、", ";", "；"):
+            removed += 1
+            continue
+        k = s.casefold()
+        if k in seen:
+            removed += 1
+            continue
+        seen.add(k)
+        cleaned.append(s)
+    return cleaned, removed
+
+
 def clean_estore_payload(
     payload: Any,
     *,
     dataset: str = "电商店铺明细",
-    key_fields: Sequence[str] = ("shopName", "eshopName", "storeName", "shop_name", "platform", "enterpriseName"),
-    date_fields: Sequence[str] = ("openTime", "createTime", "open_time"),
+    key_fields: Sequence[str] = ("shopName", "eshopName", "storeName", "shop_name", "eshopUrl", "shopUrl", "url", "链接", "platform", "enterpriseName"),
+    date_fields: Sequence[str] = ("eshopFoundTime", "openTime", "createTime", "open_time", "开店时间"),
 ) -> Tuple[Any, Dict[str, Any]]:
     if not isinstance(payload, Mapping) and not isinstance(payload, list):
         return payload, {"dataset": dataset, "raw_count": 0, "dedup_removed": 0, "clean_count": 0, "anomaly_count": 0, "anomalies": []}
