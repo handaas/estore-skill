@@ -21,15 +21,32 @@
 
 只知道企业简称也可以，系统会尝试补全工商全称。若母公司仅承担控股职能，可明确要求把旗下电商运营子公司一并查清。
 
-## 🧭 五个方向，按业务问题选用
+## 🧭 使用场景：怎么提问，能得到什么
 
-| 您想知道 | 可以查看 | 适合用在 |
-| --- | --- | --- |
-| 🏬 品牌到底开了哪些网店？ | 国内外网店数量、覆盖平台、商品规模与开店时间 | 商业尽调、招商核验与渠道摸底 |
-| 🏢 旗舰店挂在哪个运营主体下？ | 母公司直属与核心运营子公司网店分列清单 | 集团客户拜访与授权链路核查 |
-| 📉 哪些店铺已下线或收缩？ | 在营与已下线店铺明细、闭店率、开店年份与平均店龄 | 判断品牌渠道聚焦与存续稳定性 |
-| 🌐 出海覆盖了哪些跨境渠道？ | 海内外店铺占比、跨境平台分布、主副品牌与品类结构 | 消费品行研与出海渠道策略制定 |
-| 🛡️ 品牌商标防线全不全？ | 商标总量、有效件数、1–45 类覆盖矩阵与确权异议状态 | 跨境品牌保护与周边品类防抢注 |
+查店铺归属，给出企业全称并说明是否包含运营子公司；比较品牌，列出各自的经营主体。只看海外时，请写明“跨境渠道”。
+
+复制最接近的问法，换成您的信息即可。点击文件名查看成品，或浏览[全部示例](examples/README.md)。
+
+### 核对旗舰店，店铺到底由集团哪家公司运营？
+
+> 请查小米科技有限责任公司和主要电商子公司的网店。按运营公司和平台列出店铺，标明哪些还在经营、哪些已下线，能看到开店时间的也列出来。
+
+**您会得到**：按运营主体整理的店铺台账，包含平台、经营状态和店龄，可据此核对旗舰店运营方及授权关系。  
+**交付文件**：[Word 专报](examples/estore_xiaomi/网店渠道生态与生命周期专报_小米科技有限责任公司.docx) · [Excel 台账](examples/estore_xiaomi/网店渠道矩阵与核验台账_小米科技有限责任公司.xlsx) · [JSON 数据](examples/estore_xiaomi/data.json) ｜ [单企业及集团网店盘点 · 示例说明](examples/estore_xiaomi/README.md)
+
+### 选择渠道合作方，谁的海外店铺覆盖更广？
+
+> 帮我比较安克创新和绿联科技的境内外网店。除了数量，也看在营比例、开店时间、商品评价和主要品类，避免只按开店总数选伙伴。
+
+**您会得到**：两家企业的境内外店铺结构、运营状态和口碑对照，能区分累计开店数量与目前仍在营业的店铺数量。  
+**交付文件**：[Word 专报](examples/estore_compare_anker_ugreen/电商网店竞品横向对标专报_安克_vs_绿联.docx) · [JSON 数据](examples/estore_compare_anker_ugreen/data.json) ｜ [多企业电商与出海对标 · 示例说明](examples/estore_compare_anker_ugreen/README.md)
+
+### 准备跨境铺货，哪些在售品牌的商标需要再核实？
+
+> 请盘点安克创新科技股份有限公司的跨境平台和主要商品品牌，把公开商标的类别与有效状态列出来，标出需要再查权属的品类。
+
+**您会得到**：跨境渠道与品牌清单、45 类商标覆盖和状态明细，可逐项核对在售品类。目标国家的注册保护还需向当地登记机构确认。  
+**交付文件**：[Word 专报](examples/estore_crossborder_anker/跨境电商与品牌保护深度审计专报_安克创新科技股份有限公司.docx) · [Excel 台账](examples/estore_crossborder_anker/跨境电商与品牌保护审计台账_安克创新科技股份有限公司.xlsx) · [JSON 数据](examples/estore_crossborder_anker/data.json) ｜ [全球跨境渠道与品牌保护审计 · 示例说明](examples/estore_crossborder_anker/README.md)
 
 ## 🔬 示例解读｜网店数量多，粉丝聚合和品牌防线就更强吗？
 
@@ -74,22 +91,6 @@
 | 📄 Word 专报 | 📊 Excel 台账 | 🧱 JSON 数据 |
 | --- | --- | --- |
 | 图文兼备、适合汇报与归档 | 筛选店铺明细、核对主体与商标 | 二次分析、对接内部业务系统 |
-
-### 📂 适用场景与交付组合
-
-| 适用场景 | 交付组合 | 推荐关注 |
-| --- | --- | --- |
-| 单企业及集团网店盘点 | Word 专报 + Excel 台账 + JSON 数据 | 母公司与运营子公司分列口径、店铺在营状态与平均店龄 |
-| 多企业电商与出海对标 | Word 专报 + JSON 数据 | 海内外店铺占比、闭店率差异、口碑评分与 45 类商标对比 |
-| 全球跨境渠道与品牌保护审计 | Word 专报 + Excel 台账 + JSON 数据 | 跨境平台矩阵、多品牌协同、45 类商标防御与确权状态 |
-
-**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
-
-| 示例场景 | 快速查看 |
-| --- | --- |
-| 安克 vs 绿联 · 电商渠道与出海实力横向对标 | [Word](examples/estore_compare_anker_ugreen/电商网店竞品横向对标专报_安克_vs_绿联.docx) · [JSON](examples/estore_compare_anker_ugreen/data.json) · [说明](examples/estore_compare_anker_ugreen/README.md) |
-| 安克创新科技股份有限公司 · 全球跨境电商渠道与品牌保护深度审计 | [Word](examples/estore_crossborder_anker/跨境电商与品牌保护深度审计专报_安克创新科技股份有限公司.docx) · [Excel](examples/estore_crossborder_anker/跨境电商与品牌保护审计台账_安克创新科技股份有限公司.xlsx) · [JSON](examples/estore_crossborder_anker/data.json) · [说明](examples/estore_crossborder_anker/README.md) |
-| 小米科技有限责任公司 网店大数据报告 | [Word](examples/estore_xiaomi/网店渠道生态与生命周期专报_小米科技有限责任公司.docx) · [Excel](examples/estore_xiaomi/网店渠道矩阵与核验台账_小米科技有限责任公司.xlsx) · [JSON](examples/estore_xiaomi/data.json) · [说明](examples/estore_xiaomi/README.md) |
 
 ## 💡 使用数据时，请留意
 
