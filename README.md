@@ -103,15 +103,27 @@ python3 estore-skill/scripts/verify_gate.py estore-skill/output/estore_compare_a
 | 全球跨境审计（`crossborder`） | `跨境电商与品牌保护深度审计专报_<主体>.docx` | `跨境电商与品牌保护审计台账_<主体>.xlsx` (6 Sheet) | `data.json` |
 | 单企网店核查（`enterprise` / 默认） | `网店渠道生态与生命周期专报_<主体>.docx` | `网店渠道矩阵与核验台账_<主体>.xlsx` (5–6 Sheet) | `data.json` |
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| 安克 vs 绿联 · 电商渠道与出海实力横向对标 | `compare` | [Word](examples/estore_compare_anker_ugreen/电商网店竞品横向对标专报_安克_vs_绿联.docx) · [JSON](examples/estore_compare_anker_ugreen/data.json) · [说明](examples/estore_compare_anker_ugreen/README.md) |
+| 安克创新科技股份有限公司 · 全球跨境电商渠道与品牌保护深度审计 | `crossborder` | [Word](examples/estore_crossborder_anker/跨境电商与品牌保护深度审计专报_安克创新科技股份有限公司.docx) · [Excel](examples/estore_crossborder_anker/跨境电商与品牌保护审计台账_安克创新科技股份有限公司.xlsx) · [JSON](examples/estore_crossborder_anker/data.json) · [说明](examples/estore_crossborder_anker/README.md) |
+| 小米科技有限责任公司 网店大数据报告 | `enterprise` | [Word](examples/estore_xiaomi/网店渠道生态与生命周期专报_小米科技有限责任公司.docx) · [Excel](examples/estore_xiaomi/网店渠道矩阵与核验台账_小米科技有限责任公司.xlsx) · [JSON](examples/estore_xiaomi/data.json) · [说明](examples/estore_xiaomi/README.md) |
+
 ## 目录结构与延伸阅读
 
 ```text
 estore-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规格说明
 │   └── mcp-tools-reference.md     # MCP 工具参考 — estore-mcp-server
@@ -126,5 +138,7 @@ estore-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [交付物规格说明（`estore-skill`）](references/deliverable-spec.md)
 - [MCP 工具参考 — estore-mcp-server](references/mcp-tools-reference.md)

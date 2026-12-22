@@ -1,16 +1,16 @@
-# estore-skill：已验收示例
+# estore-skill：业务场景示例交付物
 
-本目录只展示 **4 个完全通过的真实正向场景**（最低要求4例）。
+本目录与 [README.md](../README.md)、[PRODUCT_README.md](../PRODUCT_README.md) 中的业务场景一一对应，提供可直接打开查阅的最新完整交付物组合。
 
-每例均为真实、非空、非缓存调用；技术检查、独立业务检查和离线浏览器检查全部通过。不把空数据、报错处理或仅生成页面计作通过。历史验收记录保留在本地 test-records/；本目录的 HTML/Markdown 由原 JSON 重渲染，不代表重新查询或重新验收。
+| 场景标题 | 模式 | 示例对象 | 快速查看交付物 |
+| --- | --- | --- | --- |
+| [安克 vs 绿联 · 电商渠道与出海实力横向对标](estore_compare_anker_ugreen/README.md) | `compare` | 安克 vs 绿联 | [Word](estore_compare_anker_ugreen/电商网店竞品横向对标专报_安克_vs_绿联.docx) · [JSON](estore_compare_anker_ugreen/data.json) |
+| [安克创新科技股份有限公司 · 全球跨境电商渠道与品牌保护深度审计](estore_crossborder_anker/README.md) | `crossborder` | 安克创新科技股份有限公司 | [Word](estore_crossborder_anker/跨境电商与品牌保护深度审计专报_安克创新科技股份有限公司.docx) · [Excel](estore_crossborder_anker/跨境电商与品牌保护审计台账_安克创新科技股份有限公司.xlsx) · [JSON](estore_crossborder_anker/data.json) |
+| [小米科技有限责任公司 网店大数据报告](estore_xiaomi/README.md) | `enterprise` | 小米科技有限责任公司 | [Word](estore_xiaomi/网店渠道生态与生命周期专报_小米科技有限责任公司.docx) · [Excel](estore_xiaomi/网店渠道矩阵与核验台账_小米科技有限责任公司.xlsx) · [JSON](estore_xiaomi/data.json) |
 
-| 场景 | 真实使用需求 | 报告 |
-|---|---|---|
-| [休闲食品线上店铺画像](01-snack-brand/README.md) | 请分析三只松鼠股份有限公司的全网店铺平台、商品和运营概况。 | [HTML](01-snack-brand/report.html) / [MD](01-snack-brand/report.md) / [JSON](01-snack-brand/report.json) |
-| [消费电子电商画像](04-consumer-electronics/README.md) | 请查看小米科技有限责任公司的线上店铺布局。 | [HTML](04-consumer-electronics/report.html) / [MD](04-consumer-electronics/report.md) / [JSON](04-consumer-electronics/report.json) |
-| [平台零售主体画像](06-retailer-platform/README.md) | 请查看北京京东世纪贸易有限公司的线上店铺数据覆盖情况。 | [HTML](06-retailer-platform/report.html) / [MD](06-retailer-platform/report.md) / [JSON](06-retailer-platform/report.json) |
-| [良品铺子关联网店生命周期核验](09-liangpin-store-lifecycle-check/README.md) | 请核验良品铺子股份有限公司实际返回的关联网店记录，列出店铺名称、关联企业、开店时间和状态，用于确认历史店铺是否仍在营；不要扩展为平台覆盖分析。 | [HTML](09-liangpin-store-lifecycle-check/report.html) / [MD](09-liangpin-store-lifecycle-check/report.md) / [JSON](09-liangpin-store-lifecycle-check/report.json) |
+## 说明与归档
 
-- [逐例验收结果](results.json) · [业务复核](review.json) · [证据摘要](evidence-index.json)
-- 完整测试记录仅存于本地 test-records/live-replaced-20261027/（仅本地审计用，不随本目录发布），不属于可展示示例。
-- 当前数据与结论限于原查询时点及公开样本；覆盖率不代表准确率或低风险。
+- 场景元数据清单：[scenarios.json](scenarios.json)
+- 以上示例均由实测数据按当前规范离线复编而成；各项指标口径、样本边界及局限详见各场景子目录 `README.md` 与报告文末「口径与边界」。
+- 早期历史验收批次（2026-10-27）原始记录保留在本地 `test-records/live-replaced-20261027/`（仅本地审计留档，不随远端仓库发布）。
+- 若场景包含 HTML 交互看板/报告，支持在浏览器中直接打开、离线交互筛选以及通过打印功能导出 PDF。
